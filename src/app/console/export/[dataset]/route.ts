@@ -2,6 +2,8 @@ import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { isStaff, isAdmin } from "@/lib/rbac";
 import { toCsv, csvResponse } from "@/lib/csv";
+import { decryptField } from "@/lib/crypto";
+import { audit } from "@/lib/audit";
 import { formatCents } from "@/lib/money";
 import { garmentLabel, sizeLabel } from "@/lib/domain/apparel";
 import { computeEnrollmentBreakdown } from "@/lib/domain/enrollmentBreakdown";
@@ -334,6 +336,135 @@ export async function GET(req: Request, { params }: { params: Promise<{ dataset:
         hasAttachment: m.attachmentUrl ? "yes" : "no",
         conversationId: m.conversationId,
       })), ["date", "channel", "sender", "role", "body", "hasAttachment", "conversationId"]));
+    }
+    case "players-full": {
+      // Complete per-player record: every Person field plus the enrollment
+      // (Registration) context, with the AES-256-GCM fields DECRYPTED (address,
+      // both emergency contacts, medical notes, and medical disclosures). Admin
+      // only and audit-logged, since it exposes minors' medical/emergency data.
+      // One row per registration (a player with two seasons appears twice — the
+      // `season` column tells them apart); guardian + team are resolved by name.
+      if (!admin) return new Response("Unauthorized", { status: 401 });
+      const regs = await prisma.registration.findMany({
+        include: {
+          person: true,
+          division: { select: { name: true } },
+          season: { select: { name: true } },
+        },
+        orderBy: [{ submittedAt: "desc" }],
+      });
+
+      const personIds = [...new Set(regs.map((r) => r.personId))];
+      const guardianIds = [...new Set(regs.map((r) => r.person.guardianId).filter(Boolean) as string[])];
+      const targetTeamIds = [...new Set(regs.map((r) => r.targetTeamId).filter(Boolean) as string[])];
+
+      const [members, guardians, targetTeams] = await Promise.all([
+        personIds.length
+          ? prisma.teamMember.findMany({ where: { personId: { in: personIds } }, select: { personId: true, team: { select: { name: true, seasonId: true } } } })
+          : Promise.resolve([]),
+        guardianIds.length
+          ? prisma.person.findMany({ where: { id: { in: guardianIds } }, select: { id: true, firstName: true, lastName: true, email: true, phone: true } })
+          : Promise.resolve([]),
+        targetTeamIds.length
+          ? prisma.team.findMany({ where: { id: { in: targetTeamIds } }, select: { id: true, name: true } })
+          : Promise.resolve([]),
+      ]);
+
+      const teamByPersonSeason = new Map<string, string[]>();
+      for (const m of members) {
+        const key = `${m.personId}|${m.team.seasonId}`;
+        const arr = teamByPersonSeason.get(key) ?? [];
+        arr.push(m.team.name);
+        teamByPersonSeason.set(key, arr);
+      }
+      const guardianById = new Map(guardians.map((g) => [g.id, g]));
+      const targetTeamById = new Map(targetTeams.map((t) => [t.id, t.name]));
+
+      const dec = (v: string | null) => decryptField(v) ?? "";
+      const yn = (b: boolean) => (b ? "yes" : "no");
+
+      const rows = regs.map((r) => {
+        const p = r.person;
+        const g = p.guardianId ? guardianById.get(p.guardianId) : null;
+        return {
+          personId: p.id,
+          firstName: p.firstName,
+          lastName: p.lastName,
+          dob: p.dob,
+          isMinor: yn(p.isMinor),
+          gender: p.gender ?? "",
+          email: p.email ?? "",
+          email2: p.email2 ?? "",
+          email3: p.email3 ?? "",
+          phone: p.phone ?? "",
+          address: dec(p.address),
+          howHeard: p.howHeard ?? "",
+          guardianName: g ? `${g.firstName} ${g.lastName}`.trim() : "",
+          guardianPhone: g?.phone ?? "",
+          guardianEmail: g?.email ?? "",
+          emergencyName: dec(p.emergencyName),
+          emergencyPhone: dec(p.emergencyPhone),
+          emergencyEmail: dec(p.emergencyEmail),
+          emergencyRelation: dec(p.emergencyRelation),
+          emergencyName2: dec(p.emergencyName2),
+          emergencyPhone2: dec(p.emergencyPhone2),
+          emergencyRelation2: dec(p.emergencyRelation2),
+          medicalNotes: dec(p.medicalNotes),
+          medicalDisclosures: dec(r.medicalDisclosures),
+          duprId: p.duprId ?? "",
+          duprRating: p.duprRating ?? "",
+          duprVerified: yn(p.duprVerified),
+          waiverSignedAt: p.waiverSignedAt,
+          mediaOptOut: yn(r.mediaOptOut || p.mediaOptOut),
+          doNotContact: yn(p.doNotContact),
+          emailConsentAt: p.emailConsentAt,
+          smsConsentAt: p.smsConsentAt,
+          season: r.season?.name ?? "",
+          division: r.division?.name ?? "",
+          status: r.status,
+          team: (teamByPersonSeason.get(`${p.id}|${r.seasonId}`) ?? []).join("; "),
+          signupTeam: r.targetTeamId ? targetTeamById.get(r.targetTeamId) ?? "" : "",
+          skillLevel: r.skillLevel ?? "",
+          programInterest: r.programInterest ?? "",
+          practiceTimePref: r.practiceTimePref ?? "",
+          daysThatDontWork: r.daysThatDontWork ?? "",
+          partnerRequests: r.partnerRequests ?? "",
+          schedule: r.schedule ?? "",
+          minorNames: r.minorNames ?? "",
+          trial: yn(r.trial),
+          feeWaived: yn(r.feeWaived),
+          isCoachRegistration: yn(r.isCoachRegistration),
+          registrationId: r.id,
+          submittedAt: r.submittedAt,
+        };
+      });
+
+      const columns = [
+        "personId", "firstName", "lastName", "dob", "isMinor", "gender",
+        "email", "email2", "email3", "phone", "address", "howHeard",
+        "guardianName", "guardianPhone", "guardianEmail",
+        "emergencyName", "emergencyPhone", "emergencyEmail", "emergencyRelation",
+        "emergencyName2", "emergencyPhone2", "emergencyRelation2",
+        "medicalNotes", "medicalDisclosures",
+        "duprId", "duprRating", "duprVerified",
+        "waiverSignedAt", "mediaOptOut", "doNotContact", "emailConsentAt", "smsConsentAt",
+        "season", "division", "status", "team", "signupTeam",
+        "skillLevel", "programInterest", "practiceTimePref", "daysThatDontWork",
+        "partnerRequests", "schedule", "minorNames",
+        "trial", "feeWaived", "isCoachRegistration",
+        "registrationId", "submittedAt",
+      ];
+
+      await audit({
+        actorId: session.userId,
+        entityType: "DataExport",
+        entityId: "players-full",
+        action: "player-details-export",
+        summary: `Full player export: ${regs.length} registrations, by ${session.email}`,
+        metadata: { rows: regs.length },
+      });
+
+      return csvResponse("player-details-full.csv", toCsv(rows, columns));
     }
     default:
       return new Response("Unknown dataset", { status: 404 });

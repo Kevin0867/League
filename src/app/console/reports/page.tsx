@@ -112,6 +112,7 @@ export default async function ReportsPage() {
     ["assignments", "Team assignments"],
     ["waitlist", "Waitlist"],
     ["registrations", "Registrations"],
+    ["players-full", "Player details (full + emergency)"],
     ["teams", "Teams"],
     ["payments", "Payments"],
     ["apparel", "Apparel orders"],
