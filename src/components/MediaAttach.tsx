@@ -12,7 +12,8 @@ type LibVideo = { id: string; title: string; category: string | null; skillLevel
 // Either way it writes the chosen URL + kind into hidden inputs the form submits.
 export function MediaAttach({ label = "Add photo / video", library = false, authToken }: { label?: string; library?: boolean; authToken?: string }) {
   const [url, setUrl] = useState<string | null>(null);
-  const [type, setType] = useState<"IMAGE" | "VIDEO" | null>(null);
+  const [type, setType] = useState<"IMAGE" | "VIDEO" | "PDF" | null>(null);
+  const [name, setName] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -36,17 +37,25 @@ export function MediaAttach({ label = "Add photo / video", library = false, auth
     setFormBusy(true);
     try {
       const isVideo = file.type.startsWith("video/");
-      const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-60) || (isVideo ? "clip.mp4" : "photo.jpg");
+      const isPdf = file.type === "application/pdf";
+      // PDFs are capped at 15 MB (the server enforces this too).
+      if (isPdf && file.size > 15 * 1024 * 1024) {
+        setErr("PDF is too large (max 15 MB).");
+        return;
+      }
+      const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-60) || (isPdf ? "document.pdf" : isVideo ? "clip.mp4" : "photo.jpg");
+      const kind = isPdf ? "pdf" : isVideo ? "video" : "image";
       const blob = await upload(`attachments/${Date.now()}-${safe}`, file, {
         access: "public",
         handleUploadUrl: "/api/blob/upload",
         contentType: file.type,
-        // A no-login flow (e.g. tokenized feedback) authorizes the upload with a
-        // capability token instead of a session.
-        ...(authToken ? { clientPayload: JSON.stringify({ feedbackToken: authToken }) } : {}),
+        // kind lets the server apply the right size cap (15 MB for PDFs); a
+        // no-login flow (e.g. tokenized feedback) also passes its capability token.
+        clientPayload: JSON.stringify({ kind, ...(authToken ? { feedbackToken: authToken } : {}) }),
       });
       setUrl(blob.url);
-      setType(isVideo ? "VIDEO" : "IMAGE");
+      setType(isPdf ? "PDF" : isVideo ? "VIDEO" : "IMAGE");
+      setName(file.name);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Upload failed — try again.");
     } finally {
@@ -64,13 +73,17 @@ export function MediaAttach({ label = "Add photo / video", library = false, auth
         <div className="mt-1 flex items-start gap-2">
           {type === "VIDEO" ? (
             <video src={url} controls className="max-h-40 rounded-lg ring-1 ring-slate-200" />
+          ) : type === "PDF" ? (
+            <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-slate-700 hover:bg-slate-100">
+              📄 <span className="max-w-[16rem] truncate">{name ?? "PDF attached"}</span>
+            </a>
           ) : (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={url} alt="attachment preview" className="max-h-40 rounded-lg ring-1 ring-slate-200" />
           )}
           <button
             type="button"
-            onClick={() => { setUrl(null); setType(null); }}
+            onClick={() => { setUrl(null); setType(null); setName(null); }}
             className="btn-chip-danger"
           >
             Remove
@@ -81,7 +94,7 @@ export function MediaAttach({ label = "Add photo / video", library = false, auth
           <label className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 px-3 py-1.5 text-slate-600 hover:bg-slate-50 ${pending ? "opacity-60" : ""}`}>
             <input
               type="file"
-              accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm"
+              accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm,application/pdf"
               onChange={onPick}
               disabled={pending}
               className="hidden"

@@ -97,7 +97,7 @@ export function MessageComposer({
 
       <div>
         <span className="label">Photo / video</span>
-        <MediaAttach label="Attach a photo / video" library />
+        <MediaAttach label="Attach a photo, video, or PDF" library />
       </div>
 
       <div>

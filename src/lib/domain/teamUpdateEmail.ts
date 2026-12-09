@@ -27,6 +27,9 @@ export function teamUpdateEmail(opts: {
     if (opts.attachmentType === "VIDEO") {
       attachHtml = `<p style="margin:18px 0 0"><a href="${escapeHtml(url)}" style="display:inline-block;background:#059669;color:#fff;font-weight:700;font-size:15px;text-decoration:none;padding:12px 20px;border-radius:10px">▶ Watch the video</a></p>`;
       attachText = `\nWatch the video: ${url}`;
+    } else if (opts.attachmentType === "PDF") {
+      attachHtml = `<p style="margin:18px 0 0"><a href="${escapeHtml(url)}" style="display:inline-block;background:#2563eb;color:#fff;font-weight:700;font-size:15px;text-decoration:none;padding:12px 20px;border-radius:10px">📄 Download the PDF</a></p>`;
+      attachText = `\nDownload the PDF: ${url}`;
     } else {
       attachHtml = `<p style="margin:18px 0 0"><a href="${escapeHtml(url)}"><img src="${escapeHtml(url)}" alt="attachment" style="max-width:100%;border-radius:10px" /></a></p>`;
       attachText = `\nView the photo: ${url}`;
