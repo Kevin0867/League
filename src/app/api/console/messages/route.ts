@@ -112,6 +112,14 @@ export async function POST(req: Request) {
 
       const season = await prisma.season.findFirst({ where: { active: true, program: "PURE_ACADEMY" } });
 
+      const attachmentName = String(formData.get("attachmentName") ?? "").trim();
+      // A PDF is delivered both as a link in the email body AND as a real file
+      // attachment (Resend fetches it from the Blob URL via `path`).
+      const pdfAttachment =
+        attachmentType === "PDF" && attachmentUrl
+          ? [{ filename: /\.pdf$/i.test(attachmentName) ? attachmentName : `${attachmentName || "attachment"}.pdf`, path: attachmentUrl, contentType: "application/pdf" }]
+          : undefined;
+
       const result = await dispatchMessage({
         senderId: actor.userId,
         seasonId: season?.id ?? null,
@@ -122,6 +130,7 @@ export async function POST(req: Request) {
         body,
         attachmentUrl,
         attachmentType,
+        attachments: pdfAttachment,
         html: attachmentUrl ? broadcastEmailHtml({ subject, body, attachmentUrl, attachmentType }) : undefined,
         smsBody: attachmentUrl ? broadcastSmsWithMedia({ subject, body, attachmentUrl, attachmentType }) : undefined,
       });
@@ -149,6 +158,11 @@ export async function POST(req: Request) {
       if (channels.length === 0) return back("?err=channels");
 
       const season = await prisma.season.findFirst({ where: { active: true, program: "PURE_ACADEMY" } });
+      const attachmentName = String(formData.get("attachmentName") ?? "").trim();
+      const pdfAttachment =
+        attachmentType === "PDF" && attachmentUrl
+          ? [{ filename: /\.pdf$/i.test(attachmentName) ? attachmentName : `${attachmentName || "attachment"}.pdf`, path: attachmentUrl, contentType: "application/pdf" }]
+          : undefined;
       const result = await dispatchMessage({
         senderId: actor.userId,
         seasonId: season?.id ?? null,
@@ -159,6 +173,7 @@ export async function POST(req: Request) {
         body,
         attachmentUrl,
         attachmentType,
+        attachments: pdfAttachment,
         html: attachmentUrl ? broadcastEmailHtml({ subject, body, attachmentUrl, attachmentType }) : undefined,
         smsBody: attachmentUrl ? broadcastSmsWithMedia({ subject, body, attachmentUrl, attachmentType }) : undefined,
       });

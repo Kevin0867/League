@@ -81,7 +81,10 @@ export async function sendSms(to: string | null | undefined, rawBody: string): P
 }
 
 /** A file attached to an email (content is base64-encoded). */
-export type EmailAttachment = { filename: string; content: string; contentType?: string };
+// An attachment is either inline base64 `content` (e.g. a generated .ics) or a
+// `path` URL that Resend fetches and attaches itself (e.g. an uploaded PDF on
+// Blob storage) — so a large file never has to be pulled into this function.
+export type EmailAttachment = { filename: string; content?: string; path?: string; contentType?: string };
 
 // --- Resend rate limiting ------------------------------------------------
 // Resend enforces a per-second request cap on the account (commonly 2 on the
@@ -186,7 +189,12 @@ export async function sendEmail(
     text: body,
     ...(html ? { html } : {}),
     ...(attachments?.length
-      ? { attachments: attachments.map((a) => ({ filename: a.filename, content: a.content, ...(a.contentType ? { content_type: a.contentType } : {}) })) }
+      ? { attachments: attachments.map((a) => ({
+          filename: a.filename,
+          ...(a.content ? { content: a.content } : {}),
+          ...(a.path ? { path: a.path } : {}),
+          ...(a.contentType ? { content_type: a.contentType } : {}),
+        })) }
       : {}),
   };
   // Paced + retried so a club-wide blast stays under Resend's per-second cap and
