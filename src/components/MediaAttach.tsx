@@ -68,6 +68,7 @@ export function MediaAttach({ label = "Add photo / video", library = false, auth
     <div ref={wrapRef} className="text-sm">
       {url && <input type="hidden" name="attachmentUrl" value={url} />}
       {type && <input type="hidden" name="attachmentType" value={type} />}
+      {name && <input type="hidden" name="attachmentName" value={name} />}
 
       {url ? (
         <div className="mt-1 flex items-start gap-2">
