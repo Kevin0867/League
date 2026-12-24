@@ -767,7 +767,11 @@ export default async function SessionDetail({
 
               {/* Pay-on-cancel — a cancelled class isn't paid by default. Ask per
                   coach so a late cancellation the coach showed up for can still pay. */}
-              {payableCoaches.length > 0 && (
+              {s.type === "PRACTICE" && outcome.reschedule ? (
+                <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs font-medium text-slate-600">
+                  The coach isn&apos;t paid for the cancelled practice. They&apos;re paid when the make-up is held.
+                </p>
+              ) : payableCoaches.length > 0 && (
                 <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
                   <p className="text-xs font-medium text-slate-600">
                     A cancelled class isn&apos;t paid by default. Pay the coach for this class anyway?
