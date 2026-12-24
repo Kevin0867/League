@@ -9,7 +9,12 @@ import { getSeasonWeeks, isRotation, practiceWeeks, seasonWeeks, PRACTICE_WEEKS 
 import { ROTATION_COURTS, ROTATION_TYPE } from "@/lib/domain/rotation";
 import { stripeChargesSince, paymentsSince, activeSubscriptionSchedules, addBillingIntervals, type SubSchedule } from "@/lib/payments/reconcile";
 
-const SESSIONS_PER_SEASON = 12;
+// A coach's profile holds one season-pay figure on Fall 2026's twelve-session
+// basis ($1,200 = $100 a session). Every season reads it that way, so Spring's
+// eight practices pay the same rate and Fall's pay never shifts.
+export const SEASON_PAY_SESSIONS = 12;
+export const seasonPayPerSession = (seasonPayCents: number | null | undefined, fallbackCents: number): number =>
+  seasonPayCents && seasonPayCents > 0 ? Math.round(seasonPayCents / SEASON_PAY_SESSIONS) : fallbackCents;
 
 // P&L, driven by a date range the admin chooses. Booked revenue is cash actually
 // collected in the window — from the SAME source as the Payments "Collected"
@@ -25,8 +30,6 @@ type PaySeason = {
   calendar: unknown;
   /// Practices a team is paid for, at most.
   practiceCap: number;
-  /// Sessions a coach's season pay is spread over.
-  sessionsPerSeason: number;
   /// Fall 2026 paid a session per league week and for the championship. From
   /// Spring 2027 a match runs alongside a practice week and pays nothing extra.
   paysMatches: boolean;
@@ -47,7 +50,7 @@ async function paySeasons(): Promise<PaySeason[]> {
     : [];
   return [active, ...earlier].map((s) => {
     const cap = isRotation(s) ? practiceWeeks(seasonWeeks(s)).length : PRACTICE_WEEKS;
-    return { id: s.id, calendar: s.calendar, practiceCap: cap, sessionsPerSeason: isRotation(s) ? Math.max(1, cap) : SESSIONS_PER_SEASON, paysMatches: !isRotation(s) };
+    return { id: s.id, calendar: s.calendar, practiceCap: cap, paysMatches: !isRotation(s) };
   });
 }
 
@@ -392,7 +395,7 @@ export async function coachCostBetween(fromDay: string, toDay: string): Promise<
   const assistantPct = rate?.assistantPct ?? 0.5;
   const proPer = rate?.proCoachPerSessionCents ?? null;
   const seasonPayById = new Map(coaches.map((c) => [c.id, c.seasonPayCents]));
-  const baseFor = (id: string, sessionsPerSeason = SESSIONS_PER_SEASON) => { const sp = seasonPayById.get(id); return sp && sp > 0 ? Math.round(sp / sessionsPerSeason) : defaultPer; };
+  const baseFor = (id: string) => seasonPayPerSession(seasonPayById.get(id), defaultPer);
   const now = new Date();
   let cost = 0;
   for (const s of sessions) {
@@ -423,7 +426,7 @@ export async function coachCostByCoachBetween(fromDay: string, toDay: string, ba
   const proPer = rate?.proCoachPerSessionCents ?? null;
   const seasonPayById = new Map(coaches.map((c) => [c.id, c.seasonPayCents]));
   const nameById = new Map(coaches.map((c) => [c.id, `${c.person.firstName} ${c.person.lastName}`.trim()]));
-  const baseFor = (id: string, sessionsPerSeason = SESSIONS_PER_SEASON) => { const sp = seasonPayById.get(id); return sp && sp > 0 ? Math.round(sp / sessionsPerSeason) : defaultPer; };
+  const baseFor = (id: string) => seasonPayPerSession(seasonPayById.get(id), defaultPer);
   const now = new Date();
   const byCoach = new Map<string, CoachCost>();
   // Practices are capped at six per team (make-ups / extras never inflate a team
@@ -435,7 +438,7 @@ export async function coachCostByCoachBetween(fromDay: string, toDay: string, ba
     if (basis === "delivered" ? !complete : (s.status === "CANCELLED" && !s.paidIfCancelled)) continue;
     const day = phoenixDateInput(s.date);
     if (day < fromDay || day > toDay) continue;
-    const cents = coachSessionPayCents(s.role, baseFor(s.coachId, s.sessionsPerSeason), assistantPct, proPer);
+    const cents = coachSessionPayCents(s.role, baseFor(s.coachId), assistantPct, proPer);
     const cc = byCoach.get(s.coachId) ?? { coachId: s.coachId, name: nameById.get(s.coachId) ?? "Coach", cents: 0, lines: [] };
     cc.cents += cents;
     cc.lines.push({ day, startTime: s.startTime, teamName: s.teamName, role: s.role, cents });
@@ -449,7 +452,7 @@ export async function coachCostByCoachBetween(fromDay: string, toDay: string, ba
   for (const ls of leagueSessions) {
     if (ls.day < fromDay || ls.day > toDay) continue;
     if (basis === "delivered" && ls.date.getTime() > now.getTime()) continue;
-    const cents = coachSessionPayCents(ls.role, baseFor(ls.coachId, ls.sessionsPerSeason), assistantPct, proPer);
+    const cents = coachSessionPayCents(ls.role, baseFor(ls.coachId), assistantPct, proPer);
     const cc = byCoach.get(ls.coachId) ?? { coachId: ls.coachId, name: nameById.get(ls.coachId) ?? "Coach", cents: 0, lines: [] };
     cc.cents += cents;
     cc.lines.push({ day: ls.day, startTime: ls.startTime, teamName: ls.teamName, role: ls.role, cents });
@@ -566,7 +569,6 @@ export type PracticeCoachSession = {
   weekNumber: number | null;
   paidIfCancelled: boolean;
   coveringForCoachId: string | null;  // for a SUBSTITUTE row, that session's PRIMARY coach
-  sessionsPerSeason: number;          // what a coach's season pay is divided by
 };
 
 // Practice week ordering: the planned weeks (1–6 in Fall, 1–8 in Spring) come first, then
@@ -657,7 +659,6 @@ async function practiceSessionsFor(season: PaySeason): Promise<PracticeCoachSess
           status: s.status, teamId, teamName, role: v.role, weekNumber: s.weekNumber,
           paidIfCancelled: v.paidIfCancelled,
           coveringForCoachId: v.role === "SUBSTITUTE" ? coveredId : null,
-          sessionsPerSeason: season.sessionsPerSeason,
         });
       }
     }
@@ -674,7 +675,6 @@ export type LeagueChampCoachSession = {
   role: "PRIMARY" | "ASSISTANT";
   weekNumber: number | null;
   kind: "league" | "championship";
-  sessionsPerSeason: number;
 };
 
 /**
@@ -713,12 +713,12 @@ async function matchSessionsFor(season: PaySeason): Promise<LeagueChampCoachSess
     for (const t of teams) {
       const teamName = `${t.name} — ${label}`;
       const kind: "league" | "championship" = isChamp ? "championship" : "league";
-      if (t.coachId) out.push({ coachId: t.coachId, date, day: w.startISO, startTime, teamName, role: "PRIMARY", weekNumber: w.week, kind, sessionsPerSeason: season.sessionsPerSeason });
+      if (t.coachId) out.push({ coachId: t.coachId, date, day: w.startISO, startTime, teamName, role: "PRIMARY", weekNumber: w.week, kind });
       for (const a of t.assistantCoaches) {
         // A coach who heads this team is never also paid as its assistant (a stale
         // assistant record left from a promotion to head).
         if (a.coachId === t.coachId) continue;
-        out.push({ coachId: a.coachId, date, day: w.startISO, startTime, teamName, role: "ASSISTANT", weekNumber: w.week, kind, sessionsPerSeason: season.sessionsPerSeason });
+        out.push({ coachId: a.coachId, date, day: w.startISO, startTime, teamName, role: "ASSISTANT", weekNumber: w.week, kind });
       }
     }
   }
@@ -945,7 +945,7 @@ export async function pnlSeasonByMonth(months: string[]): Promise<MonthPnl[]> {
   const assistantPct = rate?.assistantPct ?? 0.5;
   const proPer = rate?.proCoachPerSessionCents ?? null;
   const seasonPayById = new Map(coachRows.map((c) => [c.id, c.seasonPayCents]));
-  const baseFor = (id: string, sessionsPerSeason = SESSIONS_PER_SEASON) => { const sp = seasonPayById.get(id); return sp && sp > 0 ? Math.round(sp / sessionsPerSeason) : defaultPer; };
+  const baseFor = (id: string) => seasonPayPerSession(seasonPayById.get(id), defaultPer);
 
   // COURT cost each practice contributes (every scheduled practice uses a court,
   // so court is not capped). COACH pay is taken from the capped per-team practice
@@ -983,7 +983,7 @@ export async function pnlSeasonByMonth(months: string[]): Promise<MonthPnl[]> {
       if (day < mStart || day > mEnd) continue;
       const complete = s.paidIfCancelled || isSessionComplete({ date: s.date, endTime: s.endTime, status: s.status }, now);
       if (s.status === "CANCELLED" && !s.paidIfCancelled) continue;
-      const cents = coachSessionPayCents(s.role, baseFor(s.coachId, s.sessionsPerSeason), assistantPct, proPer);
+      const cents = coachSessionPayCents(s.role, baseFor(s.coachId), assistantPct, proPer);
       coachScheduled += cents;
       if (complete) coachDelivered += cents;
     }
@@ -999,7 +999,7 @@ export async function pnlSeasonByMonth(months: string[]): Promise<MonthPnl[]> {
     // each team totals 12 sessions ($1,200) for the season. Priced by role.
     for (const ls of leagueCoachSessions) {
       if (ls.day < mStart || ls.day > mEnd) continue;
-      const cents = coachSessionPayCents(ls.role, baseFor(ls.coachId, ls.sessionsPerSeason), assistantPct, proPer);
+      const cents = coachSessionPayCents(ls.role, baseFor(ls.coachId), assistantPct, proPer);
       coachScheduled += cents;
       if (ls.date.getTime() <= now.getTime()) coachDelivered += cents;
     }

@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { isSessionComplete, alaCarteEarnedCents } from "@/lib/domain/coachPay";
 import { coachSessionPayCents } from "@/lib/domain/finance";
 import { COACH_PER_SESSION_CENTS } from "@/lib/enums";
-import { leagueChampionshipCoachSessions, teamPracticeCoachSessions } from "@/lib/domain/pnl";
+import { leagueChampionshipCoachSessions, seasonPayPerSession, teamPracticeCoachSessions } from "@/lib/domain/pnl";
 
 // Per-coach earned-fee breakdown, derived from the same source of truth as the
 // payout register: a coach earns on every session they were the PAYABLE coach
@@ -61,8 +61,7 @@ export async function coachEarnings(opts?: { coachId?: string; now?: Date }): Pr
   const defaultPerSession = rate?.coachPerSessionCents ?? COACH_PER_SESSION_CENTS;
   const assistantPct = rate?.assistantPct ?? 0.5;
   const proPerSession = rate?.proCoachPerSessionCents ?? null;
-  const baseFor = (seasonPayCents: number | null, sessionsPerSeason: number) =>
-    seasonPayCents && seasonPayCents > 0 ? Math.round(seasonPayCents / sessionsPerSeason) : defaultPerSession;
+  const baseFor = (seasonPayCents: number | null) => seasonPayPerSession(seasonPayCents, defaultPerSession);
 
   // Names for every coach (needed to resolve "covering for" even when scoped to
   // one coach — the covered PRIMARY may be a different coach).
@@ -80,7 +79,7 @@ export async function coachEarnings(opts?: { coachId?: string; now?: Date }): Pr
   for (const s of practiceSlots) {
     if (opts?.coachId && s.coachId !== opts.coachId) continue;
     if (!(s.paidIfCancelled || isSessionComplete({ date: s.date, endTime: s.endTime, status: s.status }, now))) continue;
-    const base = baseFor(coaches.find((c) => c.id === s.coachId)?.seasonPayCents ?? null, s.sessionsPerSeason);
+    const base = baseFor(coaches.find((c) => c.id === s.coachId)?.seasonPayCents ?? null);
     const es: EarnedSession = {
       sessionId: s.sessionId,
       date: s.date,
@@ -120,7 +119,7 @@ export async function coachEarnings(opts?: { coachId?: string; now?: Date }): Pr
       teamName: ls.teamName,
       role: ls.role,
       coveringForName: null,
-      payCents: coachSessionPayCents(ls.role, baseFor(c.seasonPayCents, ls.sessionsPerSeason), assistantPct, proPerSession),
+      payCents: coachSessionPayCents(ls.role, baseFor(c.seasonPayCents), assistantPct, proPerSession),
     }));
     const sessions = [...(byCoach.get(c.id) ?? []), ...league].sort((a, b) => b.date.getTime() - a.date.getTime());
     const sessionPayCents = sessions.reduce((s, e) => s + e.payCents, 0);
