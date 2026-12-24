@@ -295,7 +295,9 @@ export async function POST(req: Request) {
     // admin is asked "Pay <coach> for this class?" and any coach they check is
     // still paid (e.g. a late cancellation the coach showed up for). Reset all
     // rows first so re-cancelling reflects the latest choice.
-    const payCoachIds = formData.getAll("payCoach").map((v) => String(v)).filter(Boolean);
+    // Where practices are rescheduled, the coach is paid for the make-up only.
+    const makeupPays = s.type === "PRACTICE" && outcome.reschedule;
+    const payCoachIds = makeupPays ? [] : formData.getAll("payCoach").map((v) => String(v)).filter(Boolean);
     await prisma.sessionCoach.updateMany({ where: { sessionId }, data: { paidIfCancelled: false } });
     if (payCoachIds.length) {
       await prisma.sessionCoach.updateMany({
@@ -327,7 +329,7 @@ export async function POST(req: Request) {
       entityType: "Session",
       entityId: sessionId,
       action: "CANCEL",
-      summary: `${s.type} → ${outcome.newStatus} (${reason}). ${payCoachIds.length ? `Paying ${payCoachIds.length} coach(es) despite cancellation. ` : "No coach pay. "}${outcome.note}`,
+      summary: `${s.type} → ${outcome.newStatus} (${reason}). ${payCoachIds.length ? `Paying ${payCoachIds.length} coach(es) despite cancellation. ` : makeupPays ? "Coach is paid for the make-up only. " : "No coach pay. "}${outcome.note}`,
     });
 
     return back("?ok=cancel");
