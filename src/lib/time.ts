@@ -207,3 +207,13 @@ export function closeDayInput(closesOn: Date | string | null | undefined): strin
   if (!(dt instanceof Date) || isNaN(dt.getTime())) return "";
   return phoenixDateInput(new Date(dt.getTime() - 1));
 }
+
+/**
+ * When a league match is played. Fixture times are stored as Arizona wall-clock
+ * time in UTC, so the clock is read off the UTC fields. Spring 2027 matches each
+ * have their own start time and show it; Fall league nights showed the date only.
+ */
+export function fixtureWhen(f: { scheduledAt: Date; matchType: string }): string {
+  const day = formatDate(f.scheduledAt);
+  return f.matchType === "ROTATION_6" ? `${day}, ${formatTime12(f.scheduledAt.toISOString().slice(11, 16))}` : day;
+}

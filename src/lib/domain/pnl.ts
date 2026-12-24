@@ -5,7 +5,8 @@ import { phoenixDateInput } from "@/lib/time";
 import { COACH_PER_SESSION_CENTS } from "@/lib/enums";
 import { isSessionComplete } from "@/lib/domain/coachPay";
 import { coachSessionPayCents } from "@/lib/domain/finance";
-import { getSeasonWeeks, PRACTICE_WEEKS } from "@/lib/domain/seasonCalendar";
+import { getSeasonWeeks, isRotation, practiceWeeks, seasonWeeks, PRACTICE_WEEKS } from "@/lib/domain/seasonCalendar";
+import { ROTATION_COURTS, ROTATION_TYPE } from "@/lib/domain/rotation";
 import { stripeChargesSince, paymentsSince, activeSubscriptionSchedules, addBillingIntervals, type SubSchedule } from "@/lib/payments/reconcile";
 
 const SESSIONS_PER_SEASON = 12;
@@ -19,16 +20,45 @@ const SESSIONS_PER_SEASON = 12;
 // auto; everything else is editable) and manual revenue are line items the admin
 // adds; line items are tagged to a month.
 
+type PaySeason = {
+  id: string;
+  calendar: unknown;
+  /// Practices a team is paid for, at most.
+  practiceCap: number;
+  /// Sessions a coach's season pay is spread over.
+  sessionsPerSeason: number;
+  /// Fall 2026 paid a session per league week and for the championship. From
+  /// Spring 2027 a match runs alongside a practice week and pays nothing extra.
+  paysMatches: boolean;
+};
+
+/** The Academy seasons whose coach pay and players the P&L counts: the live one,
+ *  plus every season that finished before it began. Without the finished ones,
+ *  activating Spring would wipe Fall's coach pay out of its own months. While a
+ *  Fall-format season is live it is the only one counted, as before. */
+async function paySeasons(): Promise<PaySeason[]> {
+  const select = { id: true, calendar: true, startDate: true, endDate: true, matchFormat: true } as const;
+  const active =
+    (await prisma.season.findFirst({ where: { active: true, program: "PURE_ACADEMY" }, select })) ??
+    (await prisma.season.findFirst({ where: { active: true }, select }));
+  if (!active) return [];
+  const earlier = isRotation(active)
+    ? await prisma.season.findMany({ where: { program: "PURE_ACADEMY", isTest: false, id: { not: active.id }, endDate: { lt: active.startDate } }, select })
+    : [];
+  return [active, ...earlier].map((s) => {
+    const cap = isRotation(s) ? practiceWeeks(seasonWeeks(s)).length : PRACTICE_WEEKS;
+    return { id: s.id, calendar: s.calendar, practiceCap: cap, sessionsPerSeason: isRotation(s) ? Math.max(1, cap) : SESSIONS_PER_SEASON, paysMatches: !isRotation(s) };
+  });
+}
+
 /** Person ids on a team in the active season — "assigned" players. Expected /
  *  forecast revenue is only counted for these, since many families register but
  *  are never placed (schedules don't line up) and won't actually pay/play. */
 export async function assignedPlayerIds(): Promise<Set<string>> {
-  const season =
-    (await prisma.season.findFirst({ where: { active: true, program: "PURE_ACADEMY" }, select: { id: true } })) ??
-    (await prisma.season.findFirst({ where: { active: true }, select: { id: true } }));
-  if (!season) return new Set();
+  const seasons = await paySeasons();
+  if (!seasons.length) return new Set();
   // Exclude test teams — their players aren't real, so they never count.
-  const members = await prisma.teamMember.findMany({ where: { team: { seasonId: season.id, isTest: false } }, select: { personId: true } });
+  const members = await prisma.teamMember.findMany({ where: { team: { seasonId: { in: seasons.map((s) => s.id) }, isTest: false } }, select: { personId: true } });
   return new Set(members.map((m) => m.personId));
 }
 
@@ -362,7 +392,7 @@ export async function coachCostBetween(fromDay: string, toDay: string): Promise<
   const assistantPct = rate?.assistantPct ?? 0.5;
   const proPer = rate?.proCoachPerSessionCents ?? null;
   const seasonPayById = new Map(coaches.map((c) => [c.id, c.seasonPayCents]));
-  const baseFor = (id: string) => { const sp = seasonPayById.get(id); return sp && sp > 0 ? Math.round(sp / SESSIONS_PER_SEASON) : defaultPer; };
+  const baseFor = (id: string, sessionsPerSeason = SESSIONS_PER_SEASON) => { const sp = seasonPayById.get(id); return sp && sp > 0 ? Math.round(sp / sessionsPerSeason) : defaultPer; };
   const now = new Date();
   let cost = 0;
   for (const s of sessions) {
@@ -393,7 +423,7 @@ export async function coachCostByCoachBetween(fromDay: string, toDay: string, ba
   const proPer = rate?.proCoachPerSessionCents ?? null;
   const seasonPayById = new Map(coaches.map((c) => [c.id, c.seasonPayCents]));
   const nameById = new Map(coaches.map((c) => [c.id, `${c.person.firstName} ${c.person.lastName}`.trim()]));
-  const baseFor = (id: string) => { const sp = seasonPayById.get(id); return sp && sp > 0 ? Math.round(sp / SESSIONS_PER_SEASON) : defaultPer; };
+  const baseFor = (id: string, sessionsPerSeason = SESSIONS_PER_SEASON) => { const sp = seasonPayById.get(id); return sp && sp > 0 ? Math.round(sp / sessionsPerSeason) : defaultPer; };
   const now = new Date();
   const byCoach = new Map<string, CoachCost>();
   // Practices are capped at six per team (make-ups / extras never inflate a team
@@ -405,7 +435,7 @@ export async function coachCostByCoachBetween(fromDay: string, toDay: string, ba
     if (basis === "delivered" ? !complete : (s.status === "CANCELLED" && !s.paidIfCancelled)) continue;
     const day = phoenixDateInput(s.date);
     if (day < fromDay || day > toDay) continue;
-    const cents = coachSessionPayCents(s.role, baseFor(s.coachId), assistantPct, proPer);
+    const cents = coachSessionPayCents(s.role, baseFor(s.coachId, s.sessionsPerSeason), assistantPct, proPer);
     const cc = byCoach.get(s.coachId) ?? { coachId: s.coachId, name: nameById.get(s.coachId) ?? "Coach", cents: 0, lines: [] };
     cc.cents += cents;
     cc.lines.push({ day, startTime: s.startTime, teamName: s.teamName, role: s.role, cents });
@@ -419,7 +449,7 @@ export async function coachCostByCoachBetween(fromDay: string, toDay: string, ba
   for (const ls of leagueSessions) {
     if (ls.day < fromDay || ls.day > toDay) continue;
     if (basis === "delivered" && ls.date.getTime() > now.getTime()) continue;
-    const cents = coachSessionPayCents(ls.role, baseFor(ls.coachId), assistantPct, proPer);
+    const cents = coachSessionPayCents(ls.role, baseFor(ls.coachId, ls.sessionsPerSeason), assistantPct, proPer);
     const cc = byCoach.get(ls.coachId) ?? { coachId: ls.coachId, name: nameById.get(ls.coachId) ?? "Coach", cents: 0, lines: [] };
     cc.cents += cents;
     cc.lines.push({ day: ls.day, startTime: ls.startTime, teamName: ls.teamName, role: ls.role, cents });
@@ -453,6 +483,7 @@ const LEAGUE_NIGHT_HOURS = 2;
 function courtsPerMatch(matchType: string | null): number {
   switch (matchType) {
     case "SINGLE_LINE": return 1;
+    case ROTATION_TYPE: return ROTATION_COURTS;
     case "TEAM_5": return 5;
     case "TEAM_3":
     default: return 4; // 3 counting lines + exhibition
@@ -535,19 +566,20 @@ export type PracticeCoachSession = {
   weekNumber: number | null;
   paidIfCancelled: boolean;
   coveringForCoachId: string | null;  // for a SUBSTITUTE row, that session's PRIMARY coach
+  sessionsPerSeason: number;          // what a coach's season pay is divided by
 };
 
-// Practice week ordering: the six planned weeks (weekNumber 1–6) come first, then
+// Practice week ordering: the planned weeks (1–6 in Fall, 1–8 in Spring) come first, then
 // any make-up / added practice (no weekNumber) — so the per-team cap keeps the
-// real six weeks and only spends a leftover slot on a make-up when a planned week
+// real weeks and only spends a leftover slot on a make-up when a planned week
 // is missing (e.g. it was cancelled).
-function practiceWeekKey(weekNumber: number | null): number {
-  return weekNumber != null && weekNumber >= 1 && weekNumber <= PRACTICE_WEEKS ? weekNumber : 999;
+function practiceWeekKey(weekNumber: number | null, cap: number): number {
+  return weekNumber != null && weekNumber >= 1 && weekNumber <= cap ? weekNumber : 999;
 }
 
 /**
- * Every team's PAYABLE practice sessions, CAPPED at the six practice weeks per
- * team — so a team never pays for more than its six practices no matter how many
+ * Every team's PAYABLE practice sessions, CAPPED at the season's practice weeks
+ * per team (six in Fall 2026, eight in Spring 2027) — no matter how many
  * make-up or extra practice rows exist (that's what kept a coach's total above
  * the flat $1,200/team). Sub-aware: only payable SessionCoach rows are returned,
  * so a covering substitute earns that week's session and the regular coach does
@@ -555,10 +587,10 @@ function practiceWeekKey(weekNumber: number | null): number {
  * caller can apply its delivered-vs-scheduled rule. Test teams excluded.
  */
 export async function teamPracticeCoachSessions(): Promise<PracticeCoachSession[]> {
-  const season =
-    (await prisma.season.findFirst({ where: { active: true, program: "PURE_ACADEMY" }, select: { id: true } })) ??
-    (await prisma.season.findFirst({ where: { active: true }, select: { id: true } }));
-  if (!season) return [];
+  return (await Promise.all((await paySeasons()).map(practiceSessionsFor))).flat();
+}
+
+async function practiceSessionsFor(season: PaySeason): Promise<PracticeCoachSession[]> {
   const sessions = await prisma.session.findMany({
     where: { seasonId: season.id, type: "PRACTICE", teams: { some: { team: { isTest: false } } } },
     select: {
@@ -588,8 +620,8 @@ export async function teamPracticeCoachSessions(): Promise<PracticeCoachSession[
         ? s.coaches.some((c) => c.payable && c.paidIfCancelled)
         : s.coaches.some((c) => c.payable);
     });
-    eligible.sort((a, b) => practiceWeekKey(a.weekNumber) - practiceWeekKey(b.weekNumber) || a.date.getTime() - b.date.getTime());
-    const capped = eligible.slice(0, PRACTICE_WEEKS); // never more than six practices per team
+    eligible.sort((a, b) => practiceWeekKey(a.weekNumber, season.practiceCap) - practiceWeekKey(b.weekNumber, season.practiceCap) || a.date.getTime() - b.date.getTime());
+    const capped = eligible.slice(0, season.practiceCap);
     for (const s of capped) {
       const tt = s.teams.find((t) => t.teamId === teamId);
       const teamName = tt?.team.name ?? null;
@@ -625,6 +657,7 @@ export async function teamPracticeCoachSessions(): Promise<PracticeCoachSession[
           status: s.status, teamId, teamName, role: v.role, weekNumber: s.weekNumber,
           paidIfCancelled: v.paidIfCancelled,
           coveringForCoachId: v.role === "SUBSTITUTE" ? coveredId : null,
+          sessionsPerSeason: season.sessionsPerSeason,
         });
       }
     }
@@ -641,6 +674,7 @@ export type LeagueChampCoachSession = {
   role: "PRIMARY" | "ASSISTANT";
   weekNumber: number | null;
   kind: "league" | "championship";
+  sessionsPerSeason: number;
 };
 
 /**
@@ -653,12 +687,15 @@ export type LeagueChampCoachSession = {
  * Dates come from the season's edited calendar (falls back to the template), so
  * these land in the right P&L month/range. Not tied to Fixture rows, so every
  * team is covered whether or not its individual match is on the schedule yet.
+ * Rotation seasons (Spring 2027 on) contribute nothing: their matches run in the
+ * same weeks as practices and carry no separate pay unless that is agreed.
  */
 export async function leagueChampionshipCoachSessions(): Promise<LeagueChampCoachSession[]> {
-  const season =
-    (await prisma.season.findFirst({ where: { active: true, program: "PURE_ACADEMY" }, select: { id: true, calendar: true } })) ??
-    (await prisma.season.findFirst({ where: { active: true }, select: { id: true, calendar: true } }));
-  if (!season) return [];
+  const seasons = (await paySeasons()).filter((s) => s.paysMatches);
+  return (await Promise.all(seasons.map(matchSessionsFor))).flat();
+}
+
+async function matchSessionsFor(season: PaySeason): Promise<LeagueChampCoachSession[]> {
   const weeks = getSeasonWeeks(season.calendar).filter((w) => w.kind === "league" || w.kind === "championship");
   if (!weeks.length) return [];
   const teams = await prisma.team.findMany({
@@ -676,12 +713,12 @@ export async function leagueChampionshipCoachSessions(): Promise<LeagueChampCoac
     for (const t of teams) {
       const teamName = `${t.name} — ${label}`;
       const kind: "league" | "championship" = isChamp ? "championship" : "league";
-      if (t.coachId) out.push({ coachId: t.coachId, date, day: w.startISO, startTime, teamName, role: "PRIMARY", weekNumber: w.week, kind });
+      if (t.coachId) out.push({ coachId: t.coachId, date, day: w.startISO, startTime, teamName, role: "PRIMARY", weekNumber: w.week, kind, sessionsPerSeason: season.sessionsPerSeason });
       for (const a of t.assistantCoaches) {
         // A coach who heads this team is never also paid as its assistant (a stale
         // assistant record left from a promotion to head).
         if (a.coachId === t.coachId) continue;
-        out.push({ coachId: a.coachId, date, day: w.startISO, startTime, teamName, role: "ASSISTANT", weekNumber: w.week, kind });
+        out.push({ coachId: a.coachId, date, day: w.startISO, startTime, teamName, role: "ASSISTANT", weekNumber: w.week, kind, sessionsPerSeason: season.sessionsPerSeason });
       }
     }
   }
@@ -908,7 +945,7 @@ export async function pnlSeasonByMonth(months: string[]): Promise<MonthPnl[]> {
   const assistantPct = rate?.assistantPct ?? 0.5;
   const proPer = rate?.proCoachPerSessionCents ?? null;
   const seasonPayById = new Map(coachRows.map((c) => [c.id, c.seasonPayCents]));
-  const baseFor = (id: string) => { const sp = seasonPayById.get(id); return sp && sp > 0 ? Math.round(sp / SESSIONS_PER_SEASON) : defaultPer; };
+  const baseFor = (id: string, sessionsPerSeason = SESSIONS_PER_SEASON) => { const sp = seasonPayById.get(id); return sp && sp > 0 ? Math.round(sp / sessionsPerSeason) : defaultPer; };
 
   // COURT cost each practice contributes (every scheduled practice uses a court,
   // so court is not capped). COACH pay is taken from the capped per-team practice
@@ -946,7 +983,7 @@ export async function pnlSeasonByMonth(months: string[]): Promise<MonthPnl[]> {
       if (day < mStart || day > mEnd) continue;
       const complete = s.paidIfCancelled || isSessionComplete({ date: s.date, endTime: s.endTime, status: s.status }, now);
       if (s.status === "CANCELLED" && !s.paidIfCancelled) continue;
-      const cents = coachSessionPayCents(s.role, baseFor(s.coachId), assistantPct, proPer);
+      const cents = coachSessionPayCents(s.role, baseFor(s.coachId, s.sessionsPerSeason), assistantPct, proPer);
       coachScheduled += cents;
       if (complete) coachDelivered += cents;
     }
@@ -962,7 +999,7 @@ export async function pnlSeasonByMonth(months: string[]): Promise<MonthPnl[]> {
     // each team totals 12 sessions ($1,200) for the season. Priced by role.
     for (const ls of leagueCoachSessions) {
       if (ls.day < mStart || ls.day > mEnd) continue;
-      const cents = coachSessionPayCents(ls.role, baseFor(ls.coachId), assistantPct, proPer);
+      const cents = coachSessionPayCents(ls.role, baseFor(ls.coachId, ls.sessionsPerSeason), assistantPct, proPer);
       coachScheduled += cents;
       if (ls.date.getTime() <= now.getTime()) coachDelivered += cents;
     }

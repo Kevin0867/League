@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { isRotation, practiceWeeks, seasonWeeks } from "@/lib/domain/seasonCalendar";
 import { sendFeedbackCampaign } from "@/lib/domain/feedbackCampaign";
 
-// Automated mid-season feedback request. Fires once per season at the end of
-// week 6 — the last week of coaching before league play. Runs daily; idempotent
+// Automated mid-season feedback request. Fires once per season: at the end of
+// week 6 in Fall 2026 (the last week of coaching before league play), and at the
+// halfway point — the end of week 4 of 8 — from Spring 2027 on. Runs daily; idempotent
 // via Season.midseasonFeedbackSentAt (also set when an admin sends it manually).
 export const dynamic = "force-dynamic";
 
@@ -19,14 +21,20 @@ export async function GET(req: Request) {
   const now = new Date();
   const seasons = await prisma.season.findMany({
     where: { active: true, isTest: false, program: "PURE_ACADEMY", midseasonFeedbackSentAt: null },
-    select: { id: true, startDate: true },
+    select: { id: true, startDate: true, endDate: true, calendar: true, matchFormat: true },
   });
 
   const results: { seasonId: string; sent: number }[] = [];
   for (const s of seasons) {
-    const threshold = new Date(s.startDate);
+    let threshold = new Date(s.startDate);
     threshold.setDate(threshold.getDate() + WEEK6_DAYS);
-    if (now < threshold) continue; // not yet end of week 6
+    if (isRotation(s)) {
+      const weeks = practiceWeeks(seasonWeeks(s));
+      const half = weeks[Math.ceil(weeks.length / 2) - 1];
+      // The morning after the halfway week ends, Phoenix time (UTC-7).
+      if (half) threshold = new Date(Date.parse(`${half.endISO}T07:00:00Z`) + 86_400_000);
+    }
+    if (now < threshold) continue; // not there yet
 
     // Claim the send first (stamp before sending) so a slow run can't double-fire.
     await prisma.season.update({ where: { id: s.id }, data: { midseasonFeedbackSentAt: now } });

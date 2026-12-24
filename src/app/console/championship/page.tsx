@@ -8,6 +8,8 @@ import { kotcStandings } from "@/lib/domain/bracketKotc";
 import { mintConsoleTicket } from "@/lib/auth";
 import { formatDateTime12 } from "@/lib/time";
 import { requireAdmin } from "@/lib/rbac";
+import { MIN_MATCHES_FOR_CHAMPIONSHIP, ROTATION_TYPE, matchesPlayedByPlayer } from "@/lib/domain/rotation";
+import { isRotation } from "@/lib/domain/seasonCalendar";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +33,9 @@ export default async function ChampionshipPage({
   // Divisions across active seasons that have teams.
   const divisions = await prisma.division.findMany({
     // Lessons aren't competitive divisions — no championship bracket for them.
-    where: { season: { active: true }, divisionType: { not: "LESSON" } },
+    // A rotation season's championship is played by its 4-player ACP teams, so the
+    // Academy season's own divisions don't get a bracket.
+    where: { season: { active: true, NOT: { matchFormat: "ROTATION", program: "PURE_ACADEMY" } }, divisionType: { not: "LESSON" } },
     include: { season: true, teams: true },
     orderBy: { name: "asc" },
   });
@@ -44,12 +48,13 @@ export default async function ChampionshipPage({
   // tournament with a single start time (matches aren't separately scheduled).
   const seasonMap = new Map(divisions.map((d) => [d.seasonId, d.season]));
   const seasons = [...seasonMap.values()];
+  const eligibility = await championshipEligibility(seasons.filter((s) => isRotation(s)).map((s) => s.id));
   const iso = (d: Date | null) => (d ? new Date(d).toISOString().slice(0, 10) : "");
   const hhmm = (d: Date | null) => (d ? new Date(d).toISOString().slice(11, 16) : "09:00");
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Championship" subtitle="Championship week, Dec 7–13. Teams are seeded from division standings. Pick a format per division — single or double elimination, waterfall, King of the Court feeder courts, or a round-robin; byes auto-advance in the elimination draws." />
+      <PageHeader title="Championship" subtitle="Teams are seeded from division standings. Pick a format per division — single or double elimination, waterfall, King of the Court feeder courts, or a round-robin; byes auto-advance in the elimination draws." />
 
       {sp.ok === "bracket" && (
         <div className="rounded-lg bg-emerald-50 px-4 py-2 text-sm text-emerald-800">Bracket drawn.</div>
@@ -93,6 +98,33 @@ export default async function ChampionshipPage({
           </div>
         </div>
       ))}
+
+      {eligibility.length > 0 && (
+        <details className="card">
+          <summary className="cursor-pointer font-semibold text-slate-900">
+            Player eligibility <span className="ml-1 text-sm font-normal text-slate-500">— {MIN_MATCHES_FOR_CHAMPIONSHIP} of 5 regular-season matches needed</span>
+          </summary>
+          <p className="mt-1 text-sm text-slate-500">Counted from the line-ups on completed matches. The Commissioner can make exceptions; this list doesn&apos;t block anyone.</p>
+          <div className="mt-3 grid gap-4 sm:grid-cols-2">
+            {eligibility.map((t) => (
+              <div key={t.teamId} className="rounded-lg border border-slate-200 p-3 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-slate-800">{t.teamName}</span>
+                  <span className={`badge ${t.eligible >= 4 ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{t.eligible} eligible</span>
+                </div>
+                <ul className="mt-2 space-y-0.5">
+                  {t.players.map((p) => (
+                    <li key={p.id} className="flex justify-between text-slate-600">
+                      <span>{p.name}</span>
+                      <span className={p.played >= MIN_MATCHES_FOR_CHAMPIONSHIP ? "text-emerald-700" : "text-slate-400"}>{p.played} match{p.played === 1 ? "" : "es"}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
 
       {divisions.filter((d) => d.teams.length > 0).length === 0 && (
         <p className="text-slate-500">No divisions with teams yet.</p>
@@ -211,4 +243,24 @@ export default async function ChampionshipPage({
         })}
     </div>
   );
+}
+
+// Matches played per player for each ACP team in these seasons.
+async function championshipEligibility(seasonIds: string[]) {
+  if (!seasonIds.length) return [];
+  const [teams, fixtures] = await Promise.all([
+    prisma.team.findMany({
+      where: { seasonId: { in: seasonIds }, leagueEntries: { some: { seasonId: { in: seasonIds } } } },
+      select: { id: true, name: true, members: { select: { personId: true, person: { select: { firstName: true, lastName: true } } } } },
+      orderBy: { name: "asc" },
+    }),
+    prisma.fixture.findMany({ where: { seasonId: { in: seasonIds }, matchType: ROTATION_TYPE, status: "COMPLETED" }, include: { lines: true } }),
+  ]);
+  return teams.map((t) => {
+    const played = matchesPlayedByPlayer(t.id, fixtures);
+    const players = t.members
+      .map((m) => ({ id: m.personId, name: `${m.person.firstName} ${m.person.lastName}`, played: played.get(m.personId) ?? 0 }))
+      .sort((a, b) => b.played - a.played || a.name.localeCompare(b.name));
+    return { teamId: t.id, teamName: t.name, players, eligible: players.filter((p) => p.played >= MIN_MATCHES_FOR_CHAMPIONSHIP).length };
+  });
 }

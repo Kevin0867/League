@@ -5,7 +5,7 @@
 //   PURE {Market} {Division} [Color]     e.g. "PURE Scottsdale W3.0", "PURE Mesa M4.5 Blue"
 //   {Club} {Division} [Color]            outside clubs (market optional)
 
-export const PURE_MARKETS = ["Scottsdale", "Mesa", "Gilbert", "Chandler", "Tempe", "Phoenix", "Paradise Valley"] as const;
+export const PURE_MARKETS = ["Scottsdale", "Mesa", "Gilbert", "Phoenix", "Peoria", "Surprise", "Anthem", "Chandler", "Tempe", "Paradise Valley"] as const;
 
 /// Team-color palette. Every team in a division must be a DIFFERENT color — the
 /// color is what tells two same-division teams apart (e.g. "PURE Mesa W3.0 Red"
@@ -65,7 +65,7 @@ export function teamSlug(t: TeamParts): string {
     clubSlug,
     t.market ? t.market.toLowerCase().replace(/[^a-z0-9]+/g, "") : null,
     t.divisionCode ? t.divisionCode.toLowerCase().replace(/[^a-z0-9+]+/g, "") : null,
-    t.color ? t.color.toLowerCase() : null,
+    t.color ? t.color.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-") : null,
   ].filter(Boolean);
   return parts.join("-");
 }

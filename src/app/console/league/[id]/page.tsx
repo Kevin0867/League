@@ -1,13 +1,16 @@
 import Link from "next/link";
-import { formatDate } from "@/lib/time";
+import { fixtureWhen, formatDate } from "@/lib/time";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { StatusBadge } from "@/components/StatusBadge";
 import { mintConsoleTicket } from "@/lib/auth";
-import { leagueWeekLabel } from "@/lib/domain/seasonCalendar";
+import { leagueWeekText } from "@/lib/domain/seasonCalendar";
 import { matchTypeConfig, lineLabel, isCountingLine } from "@/lib/domain/matchType";
 import { scoringFormatOf, maxGames, describeScoring } from "@/lib/domain/scoringFormat";
 import { ScoringFormatFields } from "@/components/ScoringFormatFields";
+import { ROTATION_TYPE, rotationLineup } from "@/lib/domain/rotation";
+import { RotationLineupForm } from "@/components/RotationLineupForm";
+import { RotationScoreFields } from "@/components/RotationScoreFields";
 import { LINE_CATEGORIES, LINE_TEMPLATES, lineTitle, isDreamBreaker, doublesAreTied } from "@/lib/domain/lineCategory";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +27,9 @@ const OK: Record<string, string> = {
   removeLine: "Line removed.",
   setLinePairs: "Line pairs saved.",
   recordForfeit: "Forfeit recorded.",
-  submitToDupr: "DUPR submission processed.",
+  submitToDupr: "DUPR accounts checked.",
+  markDuprEntered: "Marked as entered in DUPR.",
+  setRotationLineup: "Line-up saved.",
 };
 
 const ERRORS: Record<string, string> = {
@@ -41,6 +46,14 @@ const ERRORS: Record<string, string> = {
   lineup: "Line-up rejected.",
   noteam: "Select a forfeiting team.",
   forfeited: "Forfeited fixtures are never submitted to DUPR.",
+  sixgames: "Enter all six games.",
+  badscore: "Check the scores.",
+  lineupfirst: "That team needs its line-up in before it can submit scores.",
+  fourplayers: "Pick a player for each of the four numbers.",
+  notonroster: "Every player must be on that team's roster.",
+  bothlineups: "Both line-ups are needed before DUPR accounts can be checked.",
+  duprnotready: "Check the DUPR accounts first.",
+  fixedformat: "This season's match format is fixed.",
   op: "Unknown operation.",
 };
 
@@ -64,6 +77,7 @@ export default async function FixtureDetail({
       facility: true,
       lines: { include: { games: true }, orderBy: { lineNumber: "asc" } },
       duprSubmission: true,
+      season: { select: { active: true } },
     },
   });
   if (!fixture) notFound();
@@ -81,6 +95,7 @@ export default async function FixtureDetail({
   const dupr = fixture.duprSubmission;
   const played = fixture.status === "COMPLETED";
   const forfeited = fixture.status === "FORFEITED";
+  const rotation = fixture.matchType === ROTATION_TYPE;
   const cfg = matchTypeConfig(fixture.matchType);
   const lineNums = Array.from({ length: cfg.lines }, (_, i) => i + 1);
   const fmt = scoringFormatOf(fixture);
@@ -142,11 +157,11 @@ export default async function FixtureDetail({
       )}
       {sp.err && (
         <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
-          {sp.err === "lineup" && sp.msg ? sp.msg : ERRORS[sp.err] ?? "Something went wrong."}
+          {(sp.err === "lineup" || sp.err === "badscore") && sp.msg ? sp.msg : ERRORS[sp.err] ?? "Something went wrong."}
         </p>
       )}
       <div>
-        <Link href="/console/league" className="btn-back">← League</Link>
+        <Link href={fixture.season.active ? "/console/league" : `/console/league?season=${fixture.seasonId}`} className="btn-back">← League</Link>
         <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl font-bold text-slate-900">
             {fixture.homeTeam?.name} <span className="text-slate-400">vs</span> {fixture.awayTeam?.name}
@@ -154,14 +169,14 @@ export default async function FixtureDetail({
           <StatusBadge status={fixture.status} />
         </div>
         <p className="text-sm text-slate-500">
-          Week {leagueWeekLabel(fixture.weekNumber)} · {formatDate(fixture.scheduledAt)} · {fixture.facility?.name ?? "hub TBD"} · {fixture.courtAllocation ?? "courts TBD"}
+          {leagueWeekText(fixture.weekNumber, fixture.matchType)} · {fixtureWhen(fixture)} · {fixture.facility?.name ?? "location TBD"} · {fixture.courtAllocation ?? "courts TBD"}
           <span className="ml-2 badge bg-slate-100 text-slate-600">{cfg.label}</span>
           <span className="ml-2 badge bg-slate-100 text-slate-600">{describeScoring(fmt)}</span>
         </p>
       </div>
 
       {/* Scoring format — round-robin vs playoff rules live here */}
-      <details className="card">
+      {!rotation && <details className="card">
         <summary className="flex cursor-pointer items-center justify-between gap-3">
           <span className="font-semibold text-slate-900">Scoring format</span>
           <span className="text-sm text-slate-500">{describeScoring(fmt)}</span>
@@ -174,7 +189,7 @@ export default async function FixtureDetail({
           <button className="btn-primary text-sm">Save format</button>
           <p className="text-xs text-slate-400">Changing the length rebuilds the score sheet below (up to {maxGames(fmt)} game{maxGames(fmt) === 1 ? "" : "s"} per line). Re-enter scores after a change.</p>
         </form>
-      </details>
+      </details>}
 
       {/* Score-acceptance status — teams propose, the opponent accepts/disputes,
           an admin can always enter the official result below. */}
@@ -230,7 +245,19 @@ export default async function FixtureDetail({
 
       {/* Line-ups — one form for both teams. Each team is saved independently, so
           submitting leaves the other team's line-up exactly as it was. */}
-      <form method="POST" action="/api/console/league" className="space-y-4">
+      {rotation && !forfeited && (
+        <div className="card space-y-3">
+          <div>
+            <h2 className="font-semibold text-slate-900">Line-ups</h2>
+            <p className="mt-0.5 text-sm text-slate-500">Each side numbers four players. Every player partners each teammate once and meets the same numbers across the net.</p>
+          </div>
+          <div className="grid gap-4 lg:grid-cols-2">
+            {homeId && <RotationLineupForm ticket={ticket} fixtureId={fixture.id} teamId={homeId} teamName={homeName} sideLabel="Home" roster={homeRoster} current={rotationLineup(fixture.lines, "HOME")} />}
+            {awayId && <RotationLineupForm ticket={ticket} fixtureId={fixture.id} teamId={awayId} teamName={awayName} sideLabel="Away" roster={awayRoster} current={rotationLineup(fixture.lines, "AWAY")} />}
+          </div>
+        </div>
+      )}
+      {!rotation && <form method="POST" action="/api/console/league" className="space-y-4">
         <input type="hidden" name="ticket" value={ticket} />
         <input type="hidden" name="op" value="submitLineups" />
         <input type="hidden" name="fixtureId" value={fixture.id} />
@@ -252,12 +279,12 @@ export default async function FixtureDetail({
         <div className="flex justify-end">
           <button className="btn-primary">Save line-ups</button>
         </div>
-      </form>
+      </form>}
 
       {/* Match lines — the categorized lines (Men's #1, Women's #1, Youth …),
           two names per side. Set these up so the score sheet and standings read
           them; pairs carry forward from the club's last match. */}
-      {!forfeited && (homeId || awayId) && (
+      {!rotation && !forfeited && (homeId || awayId) && (
         <MatchLinesSetup
           ticket={ticket}
           fixtureId={fixture.id}
@@ -279,13 +306,15 @@ export default async function FixtureDetail({
           <input type="hidden" name="ticket" value={ticket} />
           <input type="hidden" name="op" value="enterScores" />
           <input type="hidden" name="fixtureId" value={fixture.id} />
-          <h2 className="mb-1 font-semibold text-slate-900">Line-by-line scores</h2>
-          <p className="mb-3 text-sm text-slate-500">
+          <h2 className="mb-1 font-semibold text-slate-900">{rotation ? "Scores" : "Line-by-line scores"}</h2>
+          {rotation ? (
+            <p className="mb-3 text-sm text-slate-500">Six games to 11, win by 2. All six are needed — most games wins the match, and 3–3 is a tie.</p>
+          ) : <p className="mb-3 text-sm text-slate-500">
             <span className="font-medium text-slate-700">{homeName}</span> <span className="text-slate-400">(home)</span> vs{" "}
             <span className="font-medium text-slate-700">{awayName}</span>. Format: <span className="font-medium text-slate-700">{describeScoring(fmt)}</span> — the home team&apos;s
             score is entered first (left). {cfg.exhibitionLine ? `Lines 1–${cfg.exhibitionLine - 1} count; line ${cfg.exhibitionLine} is the exhibition line (recorded, non-counting).` : `All ${cfg.lines} line${cfg.lines === 1 ? "" : "s"} count.`} Leave a
             game blank if unplayed.
-          </p>
+          </p>}
           {(homeId || awayId) && (
             <div className="mb-4 flex flex-wrap items-center gap-2">
               <label className="label mb-0 text-xs" htmlFor="enteredBy">Entering as</label>
@@ -296,7 +325,13 @@ export default async function FixtureDetail({
               </select>
             </div>
           )}
-          <div className="space-y-3">
+          {rotation ? (
+            <RotationScoreFields
+              homeName={homeName}
+              awayName={awayName}
+              initial={scoreLines.map((l) => ({ line: l.lineNumber, home: l.games[0]?.homeScore ?? null, away: l.games[0]?.awayScore ?? null, homePair: l.homePair, awayPair: l.awayPair }))}
+            />
+          ) : <div className="space-y-3">
             {scoreLines.map((sl) => {
               const winnerLabel = fixture.lines.find((l) => l.lineNumber === sl.lineNumber)?.lineWinner === "HOME"
                 ? (sl.homePair ?? homeName)
@@ -334,9 +369,9 @@ export default async function FixtureDetail({
                 </div>
               );
             })}
-          </div>
+          </div>}
           <div className="mt-4 flex items-center justify-between">
-            <span className="text-xs text-slate-400">Left = {homeName} · Right = {awayName}</span>
+            <span className="text-xs text-slate-400">{rotation ? "" : `Left = ${homeName} · Right = ${awayName}`}</span>
             <button className="btn-primary">{played ? "Update scores" : "Save scores"}</button>
           </div>
         </form>
@@ -345,13 +380,13 @@ export default async function FixtureDetail({
       <div className="grid gap-6 lg:grid-cols-2">
         {/* DUPR submission queue */}
         <div className="card">
-          <h2 className="mb-2 font-semibold text-slate-900">DUPR submission</h2>
+          <h2 className="mb-2 font-semibold text-slate-900">DUPR</h2>
           {forfeited ? (
             <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-500">
               Forfeited fixtures are excluded from DUPR by rule — never submitted.
             </p>
           ) : !played ? (
-            <p className="text-sm text-slate-400">Enter and complete scores to queue a submission.</p>
+            <p className="text-sm text-slate-400">Enter the scores first.</p>
           ) : (
             <div className="space-y-3">
               <div className="flex items-center gap-2">
@@ -360,18 +395,26 @@ export default async function FixtureDetail({
               </div>
               {dupr?.lastError && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{dupr.lastError}</p>}
               {dupr?.status === "SUBMITTED" ? (
-                <p className="text-sm text-emerald-700">Submitted{dupr.submittedAt ? ` on ${formatDate(dupr.submittedAt)}` : ""}. Every game reported, including line 4.</p>
+                <p className="text-sm text-slate-600">Marked as entered{dupr.submittedAt ? ` on ${formatDate(dupr.submittedAt)}` : ""}. This app has no connection to DUPR, so check the result is there.</p>
+              ) : dupr?.status === "READY" ? (
+                <form method="POST" action="/api/console/league" className="space-y-2">
+                  <input type="hidden" name="ticket" value={ticket} />
+                  <input type="hidden" name="op" value="markDuprEntered" />
+                  <input type="hidden" name="fixtureId" value={fixture.id} />
+                  <p className="text-sm text-slate-600">Every player&apos;s DUPR account is verified. Enter the games in DUPR, then mark it here.</p>
+                  <button className="btn-primary text-sm">Mark as entered in DUPR</button>
+                </form>
               ) : (
                 <form method="POST" action="/api/console/league">
                   <input type="hidden" name="ticket" value={ticket} />
                   <input type="hidden" name="op" value="submitToDupr" />
                   <input type="hidden" name="fixtureId" value={fixture.id} />
                   <button className="btn-primary text-sm">
-                    {dupr?.status === "REJECTED" ? "Retry submission" : "Submit to DUPR"}
+                    {dupr?.status === "REJECTED" ? "Check again" : "Check DUPR accounts"}
                   </button>
                 </form>
               )}
-              <p className="text-xs text-slate-400">Identities are verified before submission — a result on the wrong account moves a stranger&apos;s rating.</p>
+              <p className="text-xs text-slate-400">Results aren&apos;t sent to DUPR automatically. Check accounts first — a result on the wrong account moves a stranger&apos;s rating.</p>
             </div>
           )}
         </div>
@@ -384,7 +427,7 @@ export default async function FixtureDetail({
             <input type="hidden" name="fixtureId" value={fixture.id} />
             <h2 className="mb-2 font-semibold text-slate-900">Record forfeit</h2>
             <p className="mb-3 text-xs text-slate-500">
-              3–0 in the standings, never submitted to DUPR. Two forfeits ends Championship eligibility.
+              {rotation ? "6–0 in games" : "3–0"} in the standings, never submitted to DUPR. Two forfeits ends Championship eligibility.
             </p>
             <label className="label" htmlFor="forfeitingTeamId">Forfeiting team</label>
             <select id="forfeitingTeamId" name="forfeitingTeamId" className="input" required>

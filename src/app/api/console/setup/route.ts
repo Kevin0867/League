@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { actorFromForm } from "@/lib/auth";
 import { audit } from "@/lib/audit";
-import { SEASON_WEEKS, getSeasonWeeks } from "@/lib/domain/seasonCalendar";
+import { SPRING_2027, SPRING_2027_WEEKS, defaultMatchFormat, seasonWeeks } from "@/lib/domain/seasonCalendar";
 import { phoenixWindowStart, phoenixWindowEnd } from "@/lib/time";
 
 // Season setup mutations as native-form-POST route handlers with ticket auth.
@@ -13,6 +13,21 @@ import { phoenixWindowStart, phoenixWindowEnd } from "@/lib/time";
 export const dynamic = "force-dynamic";
 
 const SETUP_ROLES = ["ADMIN", "COO", "DIRECTOR"];
+
+// Divisions published at purepickleball.com/academy. A band is named for its top
+// rating, so "3.5" is 3.0–3.5; the lowest band has no floor and 4.5+ no ceiling.
+const SPRING_DIVISIONS = [
+  { name: "Youth — Elementary", divisionType: "SCHOOL_LEVEL" },
+  { name: "Youth — Middle School", divisionType: "SCHOOL_LEVEL" },
+  { name: "Youth — High School", divisionType: "SCHOOL_LEVEL" },
+  { name: "Women's 3.0 & Under", divisionType: "DUPR_BAND", maxRating: 3.0 },
+  { name: "Women's 3.5", divisionType: "DUPR_BAND", minRating: 3.0, maxRating: 3.5 },
+  { name: "Women's 4.0", divisionType: "DUPR_BAND", minRating: 3.5, maxRating: 4.0 },
+  { name: "Women's 4.5+", divisionType: "DUPR_BAND", minRating: 4.0 },
+  { name: "Men's 3.5", divisionType: "DUPR_BAND", maxRating: 3.5 },
+  { name: "Men's 4.0", divisionType: "DUPR_BAND", minRating: 3.5, maxRating: 4.0 },
+  { name: "Men's 4.5+", divisionType: "DUPR_BAND", minRating: 4.0 },
+];
 
 function toDate(v: FormDataEntryValue | null): Date | null {
   const s = String(v ?? "").trim();
@@ -28,8 +43,10 @@ export async function POST(req: Request) {
   // triggered from /console/calendar and pass their own returnTo.
   const rawReturn = String(formData.get("returnTo") ?? "");
   const returnBase = rawReturn.startsWith("/console/") ? rawReturn : "/console/setup";
+  // The calendar page shows one season; come back to the one that was edited.
+  const viewing = returnBase === "/console/calendar" && formData.get("seasonId") ? `&season=${encodeURIComponent(String(formData.get("seasonId")))}` : "";
   const back = (qs: string) =>
-    NextResponse.redirect(new URL(`${returnBase}${qs}`, origin), 303);
+    NextResponse.redirect(new URL(`${returnBase}${qs}${viewing}`, origin), 303);
 
   const actor = await actorFromForm(formData);
   if (!actor || !SETUP_ROLES.includes(actor.role)) return back("?err=auth");
@@ -55,7 +72,7 @@ export async function POST(req: Request) {
         await prisma.season.updateMany({ where: { program, active: true }, data: { active: false } });
       }
       const season = await prisma.season.create({
-        data: { name, program, startDate, endDate, opensOn, closesOn, active },
+        data: { name, program, startDate, endDate, opensOn, closesOn, active, matchFormat: defaultMatchFormat(startDate) },
       });
       await audit({
         actorId: actor.userId,
@@ -65,6 +82,34 @@ export async function POST(req: Request) {
         summary: `Created season ${name}`,
       });
       return back("?ok=createSeason");
+    }
+
+    // One click for Spring 2027 as published at purepickleball.com: the Academy
+    // season and the ACP season beside it, with the eight-week calendar and the
+    // published divisions. Both start inactive — Fall stays the live season until
+    // an admin activates Spring. Safe to repeat: whatever exists is left alone.
+    case "createSpring2027": {
+      const startDate = new Date(`${SPRING_2027.startISO}T12:00:00Z`);
+      const endDate = new Date(`${SPRING_2027.endISO}T12:00:00Z`);
+      const made: string[] = [];
+      for (const [program, label] of [["PURE_ACADEMY", "PURE Academy"], ["ACP", "Arizona Club Pickleball"]] as const) {
+        const existing = await prisma.season.findFirst({
+          where: { program, isTest: false, startDate: { lte: endDate }, endDate: { gte: startDate } },
+          select: { id: true },
+        });
+        if (existing) continue;
+        const name = `${label} — ${SPRING_2027.name}`;
+        const season = await prisma.season.create({
+          data: {
+            name, program, startDate, endDate, active: false, matchFormat: "ROTATION",
+            calendar: SPRING_2027_WEEKS as unknown as Prisma.InputJsonValue,
+            divisions: { create: SPRING_DIVISIONS },
+          },
+        });
+        made.push(name);
+        await audit({ actorId: actor.userId, entityType: "Season", entityId: season.id, action: "season.create", summary: `Created ${name} (8 weeks, ${SPRING_DIVISIONS.length} divisions, inactive)` });
+      }
+      return back(made.length ? "?ok=createSpring" : "?err=springexists");
     }
 
     case "editSeason": {
@@ -304,9 +349,11 @@ export async function POST(req: Request) {
     case "initSeasonCalendar": {
       const seasonId = String(formData.get("seasonId") ?? "");
       if (!seasonId) return back("?err=season");
+      const season = await prisma.season.findUnique({ where: { id: seasonId } });
+      if (!season) return back("?err=notfound");
       await prisma.season.update({
         where: { id: seasonId },
-        data: { calendar: SEASON_WEEKS as unknown as Prisma.InputJsonValue },
+        data: { calendar: seasonWeeks(season) as unknown as Prisma.InputJsonValue },
       });
       await audit({ actorId: actor.userId, entityType: "Season", entityId: seasonId, action: "season.calendar.init", summary: "Initialized editable season calendar" });
       return back("?ok=initSeasonCalendar");
@@ -327,14 +374,22 @@ export async function POST(req: Request) {
       const index = Number(formData.get("index"));
       const season = seasonId ? await prisma.season.findUnique({ where: { id: seasonId } }) : null;
       if (!season) return back("?err=notfound");
-      const weeks = getSeasonWeeks(season.calendar);
+      const weeks = [...seasonWeeks(season)];
       if (!Number.isInteger(index) || index < 0 || index >= weeks.length) return back("?err=notfound");
 
       const startISO = String(formData.get("startDate") ?? "").trim() || weeks[index].startISO;
       const endISO = String(formData.get("endDate") ?? "").trim() || weeks[index].endISO;
       const focus = String(formData.get("focus") ?? weeks[index].focus).trim();
       const milestoneRaw = String(formData.get("milestone") ?? "").trim();
-      weeks[index] = { ...weeks[index], startISO, endISO, focus, milestone: milestoneRaw || undefined };
+      const kindRaw = String(formData.get("kind") ?? "");
+      const kind = (["practice", "league", "break", "championship"] as const).find((k) => k === kindRaw) ?? weeks[index].kind;
+      // The form always sends hasPractice alongside the checkbox, so an unticked
+      // box means "no practice" and an older form changes nothing.
+      const practice = formData.has("hasPractice") ? kind !== "break" && formData.get("practice") === "on" : weeks[index].practice;
+      weeks[index] = { ...weeks[index], startISO, endISO, focus, milestone: milestoneRaw || undefined, kind, practice };
+      // Weeks are numbered in order, skipping breaks.
+      let n = 0;
+      weeks.forEach((w, i) => { weeks[i] = { ...w, week: w.kind === "break" ? null : ++n }; });
 
       await prisma.season.update({
         where: { id: seasonId },
@@ -344,7 +399,7 @@ export async function POST(req: Request) {
       return back("?ok=editSeasonWeek");
     }
 
-    // Master date control: set Week 1's start date and shift the WHOLE 12-week
+    // Master date control: set Week 1's start date and shift the WHOLE season
     // arc by the same offset, keeping each week's focus, milestone, and kind.
     // Also aligns the season's own start/end dates to the new arc.
     case "shiftSeasonCalendar": {
@@ -355,7 +410,7 @@ export async function POST(req: Request) {
       const season = await prisma.season.findUnique({ where: { id: seasonId } });
       if (!season) return back("?err=notfound");
 
-      const weeks = getSeasonWeeks(season.calendar);
+      const weeks = [...seasonWeeks(season)];
       if (weeks.length === 0) return back("?err=notfound");
       // Whole-day offset from the current Week-1 (first week) start to the new one.
       const dayMs = 86400000;
@@ -411,7 +466,8 @@ export async function POST(req: Request) {
       const seasonId = String(formData.get("seasonId") ?? "");
       if (!seasonId) return back("?err=season");
 
-      const standard: Array<{ name: string; divisionType: string; minRating?: number; maxRating?: number }> = [
+      const season = await prisma.season.findUnique({ where: { id: seasonId }, select: { matchFormat: true } });
+      const standard: Array<{ name: string; divisionType: string; minRating?: number; maxRating?: number }> = season?.matchFormat === "ROTATION" ? SPRING_DIVISIONS : [
         { name: "Youth — Elementary", divisionType: "SCHOOL_LEVEL" },
         { name: "Youth — Middle School", divisionType: "SCHOOL_LEVEL" },
         { name: "Youth — High School", divisionType: "SCHOOL_LEVEL" },

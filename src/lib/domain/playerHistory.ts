@@ -1,3 +1,4 @@
+import { ROTATION_TYPE } from "@/lib/domain/rotation";
 import "server-only";
 import { prisma } from "@/lib/db";
 import { teamDisplayName, teamShortName, teamSlug } from "@/lib/domain/teamName";
@@ -18,6 +19,8 @@ export type PlayerMatch = {
   date: Date;
   status: string;
   lineNumber: number;
+  /** "Round 1 · Court 2" for a rotation match; otherwise the line number is shown. */
+  lineLabel?: string;
   isExhibition: boolean;
   opponentName: string;
   opponentSlug: string | null;
@@ -175,6 +178,46 @@ export async function getPlayerProfile(personId: string): Promise<PlayerProfile 
       games,
       result,
     });
+  }
+
+  // Rotation matches (Spring 2027 on) name their players on the lines, and each
+  // player has three games with three different partners.
+  const rotationFixtures = await prisma.fixture.findMany({
+    where: {
+      matchType: ROTATION_TYPE, status: "COMPLETED",
+      lines: { some: { OR: [{ homePlayer1Id: personId }, { homePlayer2Id: personId }, { awayPlayer1Id: personId }, { awayPlayer2Id: personId }] } },
+    },
+    include: {
+      lines: { include: { games: true }, orderBy: { lineNumber: "asc" } },
+      homeTeam: { select: { id: true, club: true, market: true, divisionCode: true, color: true } },
+      awayTeam: { select: { id: true, club: true, market: true, divisionCode: true, color: true } },
+    },
+  });
+  const ids = [...new Set(rotationFixtures.flatMap((f) => f.lines.flatMap((l) => [l.homePlayer1Id, l.homePlayer2Id, l.awayPlayer1Id, l.awayPlayer2Id])).filter((x): x is string => !!x))];
+  const nameOf = new Map((ids.length ? await prisma.person.findMany({ where: { id: { in: ids } }, select: { id: true, firstName: true, lastName: true } }) : []).map((p) => [p.id, publicPlayerName(p)]));
+  for (const f of rotationFixtures) {
+    for (const l of f.lines) {
+      const home = [l.homePlayer1Id, l.homePlayer2Id];
+      const away = [l.awayPlayer1Id, l.awayPlayer2Id];
+      const isHome = home.includes(personId);
+      if (!isHome && !away.includes(personId)) continue;
+      const mine = isHome ? home : away;
+      const theirs = isHome ? away : home;
+      const games = l.games.map((g) => ({ playerScore: isHome ? g.homeScore : g.awayScore, opponentScore: isHome ? g.awayScore : g.homeScore }));
+      const result: PlayerMatch["result"] = l.lineWinner ? (l.lineWinner === (isHome ? "HOME" : "AWAY") ? "won" : "lost") : "pending";
+      linesPlayed++;
+      if (result === "won") { linesWon++; gamesWon++; } else if (result === "lost") { linesLost++; gamesLost++; }
+      const partner = mine.find((id) => id !== personId);
+      const opponent = isHome ? f.awayTeam : f.homeTeam;
+      matches.push({
+        fixtureId: f.id, weekNumber: f.weekNumber, date: f.scheduledAt, status: f.status, lineNumber: l.lineNumber, isExhibition: false,
+        lineLabel: l.label ?? undefined,
+        opponentName: opponent ? teamShortName(opponent) : "TBD", opponentSlug: opponent ? idOf(opponent) : null,
+        partnerName: partner ? nameOf.get(partner) ?? null : null,
+        opponentPair: theirs.every(Boolean) ? theirs.map((id) => nameOf.get(id!) ?? "Player").join(" / ") : null,
+        games, result,
+      });
+    }
   }
 
   matches.sort((a, b) => b.date.getTime() - a.date.getTime() || b.weekNumber - a.weekNumber);

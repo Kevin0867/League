@@ -4,7 +4,7 @@ import { PublicNav } from "@/components/PublicNav";
 import { SiteFooter } from "@/components/SiteFooter";
 import { prisma } from "@/lib/db";
 import { teamDisplayName, teamShortName, teamSlug, PURE_MARKETS } from "@/lib/domain/teamName";
-import { leagueWeekLabel } from "@/lib/domain/seasonCalendar";
+import { leagueWeekText } from "@/lib/domain/seasonCalendar";
 import { formatDate } from "@/lib/time";
 import { TeamsFilter } from "@/components/TeamsFilter";
 import { listOpenSpotTeams } from "@/lib/domain/openSpots";
@@ -24,7 +24,7 @@ const COLOR_DOT: Record<string, string> = {
 
 export default async function TeamsPage() {
   const teams = await prisma.team.findMany({
-    where: { club: "PURE", published: true },
+    where: { club: "PURE", published: true, season: { active: true } },
     include: { _count: { select: { members: true } } },
     orderBy: [{ market: "asc" }, { divisionCode: "asc" }, { color: "asc" }],
   });
@@ -43,9 +43,9 @@ export default async function TeamsPage() {
   const openTeams = academySeason ? await listOpenSpotTeams(academySeason.id) : [];
   const teamIdentity = { club: true, market: true, divisionCode: true, color: true } as const;
   const [gamesPlayed, ratedPlayers, gamesToDupr, fixtures] = await Promise.all([
-    prisma.fixture.count({ where: { status: "COMPLETED" } }),
+    prisma.fixture.count({ where: { status: "COMPLETED", season: { active: true } } }),
     prisma.person.count({ where: { duprVerified: true } }),
-    prisma.duprSubmission.count({ where: { status: "SUBMITTED" } }),
+    prisma.duprSubmission.count({ where: { status: "SUBMITTED", fixture: { season: { active: true } } } }),
     season
       ? prisma.fixture.findMany({
           where: { seasonId: season.id, homeTeamId: { not: null }, awayTeamId: { not: null } },
@@ -141,7 +141,7 @@ export default async function TeamsPage() {
                     <span className="text-slate-400"> vs </span>
                     <Link href={`/teams/${teamSlug(f.awayTeam!)}`} className="hover:text-brand-700 hover:underline">{teamShortName(f.awayTeam!)}</Link>
                   </span>
-                  <span className="ml-3 shrink-0 text-xs text-slate-400">Wk {leagueWeekLabel(f.weekNumber)} · {formatDate(f.scheduledAt)}</span>
+                  <span className="ml-3 shrink-0 text-xs text-slate-400">{leagueWeekText(f.weekNumber, f.matchType)} · {formatDate(f.scheduledAt)}</span>
                 </div>
               ))}
             </div>
@@ -164,7 +164,7 @@ export default async function TeamsPage() {
                       <span className="mx-1.5 tabular-nums text-slate-400">{home}–{away}</span>
                       <Link href={`/teams/${teamSlug(f.awayTeam!)}`} className={`hover:underline ${!homeWon && !tie ? "font-semibold text-slate-900" : "text-slate-600"}`}>{teamShortName(f.awayTeam!)}</Link>
                     </span>
-                    <span className="ml-3 shrink-0 text-xs text-slate-400">Wk {leagueWeekLabel(f.weekNumber)}</span>
+                    <span className="ml-3 shrink-0 text-xs text-slate-400">{leagueWeekText(f.weekNumber, f.matchType)}</span>
                   </div>
                 );
               })}
@@ -177,7 +177,7 @@ export default async function TeamsPage() {
 
         {teams.length === 0 ? (
           <p className="mt-10 rounded-lg border border-dashed border-slate-300 p-8 text-center text-slate-500">
-            Teams are published to families in Week 2. Check back soon.
+            This season&apos;s teams haven&apos;t been published yet. Check back soon.
           </p>
         ) : (
           <>

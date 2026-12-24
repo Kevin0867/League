@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { PageHeader } from "@/components/RoadmapNote";
 import { getSession, mintConsoleTicket } from "@/lib/auth";
 import { isAdmin } from "@/lib/rbac";
-import { getSeasonWeeks, weekStatus, DIVISION_MIN_TEAMS, type WeekKind, type WeekPlan, type WeekStatus } from "@/lib/domain/seasonCalendar";
+import { isRotation, leagueWeeks, practiceWeeks, seasonWeeks, weekStatus, DIVISION_MIN_TEAMS, type WeekKind, type WeekPlan, type WeekStatus } from "@/lib/domain/seasonCalendar";
 import { ConsolidateDivisions } from "./ConsolidateDivisions";
 import { phoenixDateInput } from "@/lib/time";
 
@@ -14,7 +14,7 @@ export const metadata = { title: "Calendar" };
 const OK_MSG: Record<string, string> = {
   consolidateDivisions: "Divisions consolidated.",
   initSeasonCalendar: "Calendar is now editable — tweak any week below.",
-  resetSeasonCalendar: "Calendar reset to the standard template.",
+  resetSeasonCalendar: "Calendar reset to the published one.",
   editSeasonWeek: "Week updated.",
   shiftSeasonCalendar: "Whole calendar shifted to the new start date.",
 };
@@ -58,7 +58,9 @@ export default async function SeasonCalendarPage({
 
   // Division readiness works off the active ACP league season if there is one,
   // otherwise the active PURE Academy season.
+  const all = await prisma.season.findMany({ where: { isTest: false, OR: [{ active: true }, { matchFormat: "ROTATION" }] }, orderBy: [{ startDate: "asc" }, { program: "asc" }] });
   const season =
+    all.find((s) => s.id === sp.season) ??
     (await prisma.season.findFirst({ where: { active: true, program: "ACP" } })) ??
     (await prisma.season.findFirst({ where: { active: true, program: "PURE_ACADEMY" } }));
 
@@ -73,7 +75,9 @@ export default async function SeasonCalendarPage({
   const adult = divisions.filter((d) => d.divisionType !== "SCHOOL_LEVEL");
 
   // The arc: the season's edited calendar if it has one, else the template.
-  const arcWeeks = getSeasonWeeks(season?.calendar);
+  const arcWeeks = seasonWeeks(season);
+  const rotation = isRotation(season);
+  const activeWeeks = arcWeeks.filter((w) => w.kind !== "break").length;
   const calendarEditable = Array.isArray(season?.calendar);
   const current = arcWeeks.find((w) => weekStatus(w, now) === "current");
   const firstWeek = arcWeeks[0];
@@ -81,7 +85,15 @@ export default async function SeasonCalendarPage({
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Season calendar" subtitle="The twelve-week arc: six practice weeks, five ACP league weeks, and championship week — with the two dark weeks built in." />
+      <PageHeader title="Season calendar" subtitle={`${activeWeeks} active weeks: ${practiceWeeks(arcWeeks).length} with practices, ${leagueWeeks(arcWeeks).length} with ACP matches${arcWeeks.some((w) => w.kind === "championship") ? ", then championships" : ""}.${rotation ? season?.program === "ACP" ? " Generated matches follow this calendar; practices follow the Academy season's." : " Generated practices follow this calendar; matches follow the ACP season's." : ""}`} />
+      {all.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">Season</span>
+          {all.map((s) => (
+            <Link key={s.id} href={`/console/calendar?season=${s.id}`} className={`rounded-full px-3 py-1 font-medium ${s.id === season?.id ? "bg-brand-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>{s.name}</Link>
+          ))}
+        </div>
+      )}
 
       {sp.ok && <div className="rounded-lg bg-emerald-50 px-4 py-2 text-sm text-emerald-800 ring-1 ring-emerald-200">{OK_MSG[sp.ok] ?? "Done."}</div>}
       {sp.err && <div className="rounded-lg bg-rose-50 px-4 py-2 text-sm text-rose-800 ring-1 ring-rose-200">{ERR_MSG[sp.err] ?? "Something went wrong."}</div>}
@@ -90,12 +102,12 @@ export default async function SeasonCalendarPage({
       <div className="card border-l-4 border-brand-500">
         {current ? (
           <p className="text-sm text-slate-700">
-            You&apos;re in <span className="font-semibold text-slate-900">{current.week ? `Week ${current.week}` : "the Thanksgiving break"}</span>
+            You&apos;re in <span className="font-semibold text-slate-900">{current.week ? `Week ${current.week}` : "the break"}</span>
             {current.week ? <> — <span className="text-slate-600">{current.focus}</span></> : null}
           </p>
         ) : seasonNotStarted ? (
           <p className="text-sm text-slate-700">
-            The season starts <span className="font-semibold text-slate-900">{fmtRange(firstWeek.startISO, firstWeek.endISO)}</span> with Week 1 — foundations and team formation.
+            The season starts <span className="font-semibold text-slate-900">{fmtRange(firstWeek.startISO, firstWeek.endISO)}</span> with Week 1.
           </p>
         ) : (
           <p className="text-sm text-slate-700">The season is complete. 🎉</p>
@@ -110,7 +122,7 @@ export default async function SeasonCalendarPage({
         </div>
       </div>
 
-      {/* The 12-week arc — inline-editable per week for admins */}
+      {/* The season's weeks — inline-editable per week for admins */}
       <div className="card">
         {/* Master date control: shift the whole arc by setting Week 1's start. */}
         {admin && season && arcWeeks.length > 0 && (
@@ -124,7 +136,7 @@ export default async function SeasonCalendarPage({
               <input name="startDate" type="date" defaultValue={arcWeeks[0].startISO} className="input text-sm" />
             </div>
             <button className="btn-secondary text-sm">Shift whole calendar</button>
-            <p className="text-xs text-slate-500">Moves all 12 weeks together, keeping each week&apos;s focus &amp; milestone. Fine-tune any single week below.</p>
+            <p className="text-xs text-slate-500">Moves every week together, keeping each week&apos;s focus &amp; milestone. Fine-tune any single week below.</p>
           </form>
         )}
 
@@ -149,7 +161,7 @@ export default async function SeasonCalendarPage({
               <input type="hidden" name="op" value="resetSeasonCalendar" />
               <input type="hidden" name="seasonId" value={season.id} />
               <input type="hidden" name="returnTo" value="/console/calendar" />
-              <button className="btn-chip-danger">Reset to the standard template</button>
+              <button className="btn-chip-danger">Reset to the published calendar</button>
             </form>
           )}
         </div>
@@ -219,7 +231,10 @@ function WeekRow({
         {status === "current" && <span className="badge bg-brand-100 text-brand-800">now</span>}
       </div>
       <div className="whitespace-nowrap text-slate-600">{fmtRange(w.startISO, w.endISO)}</div>
-      <div className={w.kind === "break" ? "font-medium text-slate-600" : "text-slate-700"}>{w.focus}</div>
+      <div className={w.kind === "break" ? "font-medium text-slate-600" : "text-slate-700"}>
+        {w.focus}
+        {w.practice === false && w.kind !== "break" && <span className="ml-2 text-xs text-slate-400">no practice</span>}
+      </div>
       <div>{w.milestone ? <span className="badge bg-accent-100 text-accent-800">{w.milestone}</span> : <span className="text-slate-300">—</span>}</div>
       {admin && (
         <div className="text-xs font-semibold text-brand-700">
@@ -282,6 +297,22 @@ function EditWeekForm({
       </div>
       <div className="sm:col-span-1">
         <button className="btn-secondary w-full text-xs">Save</button>
+      </div>
+      <div className="flex flex-wrap items-center gap-4 text-sm text-slate-600 sm:col-span-12">
+        <label className="flex items-center gap-2">
+          This week is
+          <select name="kind" defaultValue={week.kind} className="input w-auto py-1 text-sm">
+            <option value="practice">Practice only</option>
+            <option value="league">ACP match week</option>
+            <option value="championship">Championship week</option>
+            <option value="break">Break</option>
+          </select>
+        </label>
+        <input type="hidden" name="hasPractice" value="1" />
+        <label className="flex items-center gap-2">
+          <input type="checkbox" name="practice" defaultChecked={week.kind !== "break" && (week.practice ?? week.kind === "practice")} />
+          Teams practice this week
+        </label>
       </div>
     </form>
   );

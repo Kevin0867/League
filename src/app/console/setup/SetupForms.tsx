@@ -18,7 +18,7 @@ export function CreateSeasonForm({ ticket }: { ticket: string }) {
       <h3 className="font-semibold text-brand-900">New season</h3>
       <div>
         <label className="label" htmlFor="name">Name</label>
-        <input id="name" name="name" className="input" placeholder="PURE Academy — Fall 2026" required />
+        <input id="name" name="name" className="input" placeholder="PURE Academy — Spring 2027" required />
       </div>
       <div className="grid grid-cols-2 gap-3">
         <div>
@@ -182,9 +182,9 @@ export function EditableDivision({
   );
 }
 
-export function ActivateButton({ seasonId, ticket }: { seasonId: string; ticket: string }) {
+export function ActivateButton({ seasonId, ticket, warn }: { seasonId: string; ticket: string; warn: string }) {
   return (
-    <form method="POST" action="/api/console/setup">
+    <form method="POST" action="/api/console/setup" onSubmit={(e) => { if (!confirm(warn)) e.preventDefault(); }}>
       <input type="hidden" name="ticket" value={ticket} />
       <input type="hidden" name="op" value="activateSeason" />
       <input type="hidden" name="seasonId" value={seasonId} />

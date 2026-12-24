@@ -3,6 +3,7 @@ import Link from "next/link";
 import { PublicNav } from "@/components/PublicNav";
 import { prisma } from "@/lib/db";
 import { formatCents } from "@/lib/money";
+import { PREREGISTER_URL, SPRING_DATES, SPRING_POINTS, SPRING_WEEKS_NOTE } from "@/lib/domain/springSeason";
 import { listPublicClinics, formatClinicWhen } from "@/lib/domain/clinics";
 
 export default async function HomePage() {
@@ -65,18 +66,11 @@ export default async function HomePage() {
             </div>
 
             <div>
-              <p className="eyebrow eyebrow-light mb-3">$495 per player · pay now to claim your spot</p>
+              <p className="eyebrow eyebrow-light mb-3">Spring 2027 · {SPRING_DATES}</p>
               <ul className="space-y-2 text-sm text-brand-100">
                 {[
-                  "12-week season: September 14–December 13 (off Thanksgiving week)",
-                  "6 weeks of team practices, team ladders, and competition preparation",
-                  "5 weeks of Arizona Club Pickleball league play",
-                  "Final week: Arizona Club Pickleball championship",
-                  "6 to 8 players per team; placement by age and skill level",
-                  "2-hour weekly coach-led practices and matches",
-                  "Youth teams: Elementary, Middle, High School age groups",
-                  "Adult teams: Men's and Women's 2.5 through 5.0+",
-                  "Scottsdale, Paradise Valley, Phoenix, Tempe, Chandler, Gilbert, or Mesa",
+                  SPRING_WEEKS_NOTE,
+                  ...SPRING_POINTS,
                 ].map((line) => (
                   <li key={line} className="flex gap-2">
                     <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent-400" />
@@ -84,6 +78,8 @@ export default async function HomePage() {
                   </li>
                 ))}
               </ul>
+              <a href={PREREGISTER_URL} className="btn-accent mt-5 inline-block">Preregister for Spring 2027</a>
+              <p className="mt-2 text-xs text-brand-200">No payment is required to preregister. Pricing comes with your placement offer.</p>
             </div>
           </div>
         </div>
@@ -186,16 +182,15 @@ export default async function HomePage() {
             <p className="eyebrow mb-3">The league</p>
             <h2 className="display text-3xl text-brand-900 sm:text-4xl">
               Arizona Club Pickleball —{" "}
-              <em className="text-accent-600">a DUPR-recorded league</em>
+              <em className="text-accent-600">home and away team play</em>
             </h2>
             <p className="mt-3 text-slate-600">
-              Doubles-only, three ranked lines per match, best of three to 11.
-              Every game is recorded and submitted to DUPR within 48 hours of
-              match night — the rating benefit players are actually promised.
+              Four-player teams, three doubles rounds, six games a match. Partners
+              rotate, so every player partners each teammate once.
             </p>
             <p className="mt-3 text-slate-600">
-              Open to outside clubs too, not just PURE Academy teams. A verified
-              DUPR account is required before a player&apos;s first league match.
+              Play through PURE Academy or bring an independent four-player team.
+              Academy enrollment and coaching aren&apos;t required.
             </p>
             <Link href="/programs" className="btn-secondary mt-5">Learn about divisions</Link>
           </div>
@@ -274,16 +269,16 @@ function CapIcon({ name }: { name: string }) {
 // emoji (build-list item 3). Each `icon` maps to an inline SVG in <CapIcon>.
 const CAPS = [
   { icon: "clipboard", title: "Simple enrollment", body: "Enroll each player once — waiver, skill level, and emergency contacts, all in one place." },
-  { icon: "people", title: "Team placement", body: "Pick one division; the Director places you on the right team by age and skill after Week 1." },
-  { icon: "calendar", title: "A full season", body: "A twelve-session season: six practice weeks, five league weeks, and championship week." },
-  { icon: "trophy", title: "League & championship", body: "Line-by-line scoring, live standings, and a championship bracket — every game DUPR-recorded." },
-  { icon: "card", title: "Enroll today, flexible payments", body: "$495 per player. Pay in full or in three payments, beginning when your player is placed on a team." },
+  { icon: "people", title: "Team placement", body: "Pick one division; the Director places you on the right team by age and skill." },
+  { icon: "calendar", title: "A full season", body: "Eight weekly team practices, five home and away matches, and championships for qualifying teams." },
+  { icon: "trophy", title: "League & championship", body: "Six-game team matches, live standings, and ACP Team Championships for qualifying teams." },
+  { icon: "card", title: "No payment to preregister", body: "Your placement offer sets out your team, schedule, pricing and payment options before you commit." },
   { icon: "bell", title: "Stay in the loop", body: "Team, coach, and league updates in-app and by email, with texts for time-critical alerts." },
 ] as const;
 
 const STATS = [
-  { value: "12", label: "Session season" },
-  { value: "5", label: "League weeks" },
-  { value: "48hr", label: "DUPR submission" },
-  { value: "$495", label: "Season fee" },
+  { value: "4", label: "Players per team" },
+  { value: "6", label: "Games per match" },
+  { value: "5", label: "Regular-season matches" },
+  { value: "2 hr", label: "On two courts" },
 ];

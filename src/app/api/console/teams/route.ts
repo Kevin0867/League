@@ -30,7 +30,7 @@ import { notifyTeamAssignment } from "@/lib/domain/teamAssignmentNotify";
  *  Women's 3.0) needs a distinct color. */
 async function divisionColorsUsed(divisionCode: string, excludeTeamId?: string): Promise<string[]> {
   const rows = await prisma.team.findMany({
-    where: { divisionCode, ...(excludeTeamId ? { id: { not: excludeTeamId } } : {}) },
+    where: { divisionCode, origin: { not: "ACP_SQUAD" }, ...(excludeTeamId ? { id: { not: excludeTeamId } } : {}) },
     select: { color: true },
   });
   return rows.map((r) => r.color).filter(Boolean) as string[];
@@ -100,6 +100,8 @@ function familyEmailsOf(m: {
 // and bounce through the console layout's auth. See /api/console/facilities.
 export const dynamic = "force-dynamic";
 
+const SQUAD_GUARDED = new Set(["addPlayer", "removePlayer", "requestSeasonFees", "sendTeamWelcome", "sendTeamWaivers", "launchTeam", "waitlistAdd", "waitlistPromote", "mergeTeams", "realignPractices"]);
+
 export async function POST(req: Request) {
   const origin = new URL(req.url).origin;
   const formData = await req.formData();
@@ -115,6 +117,14 @@ export async function POST(req: Request) {
   if (!actor || !can(actor.role, "manageTeams")) return back("?err=auth");
 
   const op = String(formData.get("op") ?? "");
+
+  // A 4-player ACP team is drawn from an Academy team whose families are already
+  // invoiced and emailed there. Roster changes here must stay silent and free,
+  // and the fee, launch and waitlist tools don't apply.
+  if (teamId && SQUAD_GUARDED.has(op)) {
+    const squad = await prisma.team.findUnique({ where: { id: teamId }, select: { origin: true, name: true } });
+    if (squad?.origin === "ACP_SQUAD") return back("?err=squad");
+  }
 
   switch (op) {
     // Repair: pull PURE Academy teams (and their sessions) that hold a current
@@ -478,6 +488,7 @@ export async function POST(req: Request) {
     case "autoAssignColors": {
       if (!actor || !can(actor.role, "manageTeams")) return back("?err=auth");
       const teams = await prisma.team.findMany({
+        where: { origin: { not: "ACP_SQUAD" } }, // named after their Academy team ("Blue A")
         select: { id: true, divisionCode: true, divisionId: true, market: true, name: true, color: true, division: { select: { name: true } } },
         orderBy: [{ market: "asc" }, { name: "asc" }],
       });

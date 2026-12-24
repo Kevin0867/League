@@ -3,6 +3,7 @@ import { Logo, PadelLogo } from "@/components/Brand";
 import { requireUser } from "@/lib/rbac";
 import { canUseMessagingPerson } from "@/lib/domain/messaging-acl";
 import { unreadInboxCount, firstUnreadInboxId } from "@/lib/domain/inbox";
+import { prisma } from "@/lib/db";
 import { UnreadPoller } from "@/components/UnreadPoller";
 
 export default async function PortalLayout({
@@ -18,6 +19,10 @@ export default async function PortalLayout({
         firstUnreadInboxId(session.personId).catch(() => null),
       ])
     : [0, null];
+  // Captains of outside ACP teams run their matches from the portal.
+  const isCaptain = session.personId
+    ? (await prisma.team.count({ where: { teamContactId: session.personId, origin: "ACP_CLUB", season: { active: true, matchFormat: "ROTATION" } } })) > 0
+    : false;
   // Tap the banner to open the unread conversation (which marks it read); only
   // fall back to the list when we can't resolve a single thread.
   const unreadHref = firstUnreadId ? `/portal/inbox/${firstUnreadId}` : "/portal/inbox";
@@ -31,6 +36,7 @@ export default async function PortalLayout({
             <Link href="/portal/progress" className="font-medium text-brand-700 hover:underline">Progress</Link>
             <Link href="/portal/training" className="font-medium text-brand-700 hover:underline">Training</Link>
             <Link href="/portal/lessons" className="font-medium text-brand-700 hover:underline">Lessons</Link>
+            {isCaptain && <Link href="/portal/matches" className="font-medium text-brand-700 hover:underline">Matches</Link>}
             {showMessages && (
               <Link href="/portal/inbox" className="relative font-medium text-brand-700 hover:underline">
                 Messages

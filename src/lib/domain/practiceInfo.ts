@@ -40,27 +40,8 @@ export function firstPracticeDate(seasonStart: Date, dayCode: string): Date | nu
   sunday.setUTCDate(anchor.getUTCDate() - anchor.getUTCDay()); // back up to that week's Sunday
   const result = new Date(sunday);
   result.setUTCDate(sunday.getUTCDate() + target); // step forward to the team's weekday
+  if (result < anchor) result.setUTCDate(result.getUTCDate() + 7); // never before the season starts
   return result;
-}
-
-/**
- * Which season week a date falls in, counting 7-day blocks from the published
- * season start (week 1 = the start day through +6 days). Returns null for a date
- * before the season starts. Display-only — it reads FROM the season start and
- * never changes it, so it can label any session (including a one-off make-up)
- * with the week it lands in without affecting the generated plan.
- */
-export function weekOfSeason(seasonStart: Date | null | undefined, date: Date | null | undefined): number | null {
-  if (!seasonStart || !date) return null;
-  const [sy, sm, sd] = seasonStart.toLocaleDateString("en-CA", { timeZone: BUSINESS_TZ }).split("-").map(Number);
-  const start = Date.UTC(sy, sm - 1, sd, 12);
-  // Read the session's calendar day in the business zone, then compare at UTC
-  // noon so DST-free day math is exact.
-  const [dy, dm, dd] = date.toLocaleDateString("en-CA", { timeZone: BUSINESS_TZ }).split("-").map(Number);
-  const day = Date.UTC(dy, dm - 1, dd, 12);
-  const diffDays = Math.floor((day - start) / 86400000);
-  if (diffDays < 0) return null;
-  return Math.floor(diffDays / 7) + 1;
 }
 
 /** Add whole hours to an "HH:MM" 24h time, clamped to the same day. */

@@ -23,6 +23,9 @@ export type WeekPlan = {
   focus: string;
   milestone?: string;
   kind: WeekKind;
+  /// Practices run this week too. Fall separated practice weeks from league
+  /// weeks, so it is left off there and only `kind: "practice"` weeks practice.
+  practice?: boolean;
 };
 
 export const SEASON_WEEKS: WeekPlan[] = [
@@ -43,20 +46,81 @@ export const SEASON_WEEKS: WeekPlan[] = [
 
 /// Spring 2027, as published at purepickleball.com/academy and /acp: eight active
 /// weeks with a break Mar 8–14. Every active week has a practice; ACP matches run
-/// alongside in weeks 3–7 and championships in week 8. `kind` holds one value per
-/// week, so it marks the week's ACP activity where there is one. Used to price
-/// mid-season joins; the schedule generators don't read it yet.
+/// alongside in weeks 3–7 and championships in week 8. `kind` marks the week's ACP
+/// activity where there is one; `practice` says the week also has a practice.
 export const SPRING_2027_WEEKS: WeekPlan[] = [
-  { week: 1, startISO: "2027-02-01", endISO: "2027-02-07", focus: "Practice", kind: "practice" },
-  { week: 2, startISO: "2027-02-08", endISO: "2027-02-14", focus: "Practice", kind: "practice" },
-  { week: 3, startISO: "2027-02-15", endISO: "2027-02-21", focus: "Practice + ACP match 1", kind: "league" },
-  { week: 4, startISO: "2027-02-22", endISO: "2027-02-28", focus: "Practice + ACP match 2", kind: "league" },
-  { week: 5, startISO: "2027-03-01", endISO: "2027-03-07", focus: "Practice + ACP match 3", kind: "league" },
-  { week: null, startISO: "2027-03-08", endISO: "2027-03-14", focus: "Spring break — no practices or matches", kind: "break" },
-  { week: 6, startISO: "2027-03-15", endISO: "2027-03-21", focus: "Practice + ACP match 4", kind: "league" },
-  { week: 7, startISO: "2027-03-22", endISO: "2027-03-28", focus: "Practice + ACP match 5", kind: "league" },
-  { week: 8, startISO: "2027-03-29", endISO: "2027-04-04", focus: "Practice + ACP championships (qualifying teams)", kind: "championship" },
+  { week: 1, startISO: "2027-02-01", endISO: "2027-02-07", focus: "Practice", milestone: "Season opens", kind: "practice", practice: true },
+  { week: 2, startISO: "2027-02-08", endISO: "2027-02-14", focus: "Practice", kind: "practice", practice: true },
+  { week: 3, startISO: "2027-02-15", endISO: "2027-02-21", focus: "Practice + ACP match 1", milestone: "ACP League Week 1", kind: "league", practice: true },
+  { week: 4, startISO: "2027-02-22", endISO: "2027-02-28", focus: "Practice + ACP match 2", kind: "league", practice: true },
+  { week: 5, startISO: "2027-03-01", endISO: "2027-03-07", focus: "Practice + ACP match 3", kind: "league", practice: true },
+  { week: null, startISO: "2027-03-08", endISO: "2027-03-14", focus: "Break — no practices or matches", kind: "break" },
+  { week: 6, startISO: "2027-03-15", endISO: "2027-03-21", focus: "Practice + ACP match 4", kind: "league", practice: true },
+  { week: 7, startISO: "2027-03-22", endISO: "2027-03-28", focus: "Practice + ACP match 5", kind: "league", practice: true },
+  { week: 8, startISO: "2027-03-29", endISO: "2027-04-04", focus: "Practice + ACP championships (qualifying teams)", milestone: "ACP Championships", kind: "championship", practice: true },
 ];
+
+/// The season dates behind the published Spring calendar.
+export const SPRING_2027 = { startISO: "2027-02-01", endISO: "2027-04-04", name: "Spring 2027" };
+
+/// How a season's ACP matches are played. LINES = Fall 2026 (doubles lines plus
+/// an exhibition). ROTATION = Spring 2027 on (four numbered players, six games).
+export type MatchFormat = "LINES" | "ROTATION";
+export const isRotation = (s: { matchFormat?: string | null } | null | undefined): boolean => s?.matchFormat === "ROTATION";
+
+/// The format a newly created season gets, from its start date.
+export function defaultMatchFormat(start: Date): MatchFormat {
+  return start.getTime() >= Date.UTC(2027, 0, 1) ? "ROTATION" : "LINES";
+}
+
+/// The season fields the week helpers read.
+export type SeasonDates = { calendar?: unknown; startDate?: Date | null; endDate?: Date | null };
+
+const PUBLISHED_CALENDARS = [SEASON_WEEKS, SPRING_2027_WEEKS];
+const DAY_MS = 86_400_000;
+const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+
+/// A season's weeks: its own saved calendar, else the published calendar its
+/// dates fall in, else plain 7-day weeks from its start and end dates. Never
+/// another season's weeks. With no season at all, the Fall template.
+export function seasonWeeks(season: SeasonDates | null | undefined): WeekPlan[] {
+  if (Array.isArray(season?.calendar) && season.calendar.length > 0) return getSeasonWeeks(season.calendar);
+  if (season?.startDate && season?.endDate) {
+    const start = isoDay(season.startDate);
+    const end = isoDay(season.endDate);
+    const published = PUBLISHED_CALENDARS.find((w) => start <= w[w.length - 1].endISO && end >= w[0].startISO);
+    if (published) return published;
+    if (end >= start) {
+      const t0 = Date.parse(`${start}T00:00:00Z`);
+      const days = Math.round((Date.parse(`${end}T00:00:00Z`) - t0) / DAY_MS) + 1;
+      return Array.from({ length: Math.max(1, Math.ceil(days / 7)) }, (_, i) => ({
+        week: i + 1,
+        startISO: isoDay(new Date(t0 + i * 7 * DAY_MS)),
+        endISO: isoDay(new Date(t0 + (i * 7 + 6) * DAY_MS)),
+        focus: "Practice",
+        kind: "practice" as const,
+        practice: true,
+      }));
+    }
+  }
+  return SEASON_WEEKS;
+}
+
+/// Weeks a team practices, and weeks it plays an ACP match.
+export const practiceWeeks = (weeks: WeekPlan[]) => weeks.filter((w) => w.kind !== "break" && (w.practice ?? w.kind === "practice"));
+export const leagueWeeks = (weeks: WeekPlan[]) => weeks.filter((w) => w.kind === "league");
+
+/// The date a weekday falls on inside a week (noon UTC), or null if the week
+/// doesn't contain it. "MON".."SUN".
+export function dateInWeek(w: WeekPlan, dayOfWeek: string): Date | null {
+  const target = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"].indexOf(dayOfWeek);
+  if (target < 0) return null;
+  const end = Date.parse(`${w.endISO}T12:00:00Z`);
+  for (let t = Date.parse(`${w.startISO}T12:00:00Z`); t <= end; t += DAY_MS) {
+    if (new Date(t).getUTCDay() === target) return new Date(t);
+  }
+  return null;
+}
 
 /// Season structure: practice weeks 1–6, then ACP league weeks 7–11 (§2.6).
 export const PRACTICE_WEEKS = 6;
@@ -65,8 +129,17 @@ export const FIRST_LEAGUE_WEEK = PRACTICE_WEEKS + 1; // 7
 /// Present a fixture's stored week as its SEASON week. Fixtures store the league
 /// round (1..5); the season numbers those rounds 7..11 (they follow the six
 /// practice weeks). Values already in league range pass through unchanged.
-export function leagueWeekLabel(fixtureWeek: number): number {
+/// Rotation fixtures (Spring 2027 on) are numbered by ACP league week, 1–5, and
+/// are shown that way.
+export function leagueWeekLabel(fixtureWeek: number, matchType?: string | null): number {
+  if (matchType === "ROTATION_6") return fixtureWeek;
   return fixtureWeek >= FIRST_LEAGUE_WEEK ? fixtureWeek : fixtureWeek + PRACTICE_WEEKS;
+}
+
+/// "Week 7" for Fall, "League week 1" for a rotation match — whose season week
+/// has a different number.
+export function leagueWeekText(fixtureWeek: number, matchType?: string | null): string {
+  return `${matchType === "ROTATION_6" ? "League week" : "Week"} ${leagueWeekLabel(fixtureWeek, matchType)}`;
 }
 
 /// The anchor date for league night 1 — the week of Oct 26 (season week 7),
@@ -92,6 +165,7 @@ export function getSeasonWeeks(calendar: unknown): WeekPlan[] {
       focus: String(w.focus ?? ""),
       milestone: w.milestone ? String(w.milestone) : undefined,
       kind: kinds.includes(w.kind as WeekKind) ? (w.kind as WeekKind) : "practice",
+      ...(typeof w.practice === "boolean" ? { practice: w.practice } : {}),
     }));
   return rows.length ? rows : SEASON_WEEKS;
 }

@@ -41,7 +41,7 @@ export default async function MatchingPage({
 
   const [teams, coachRows] = await Promise.all([
     prisma.team.findMany({
-      where: { season: { active: true } },
+      where: { season: { active: true }, origin: { not: "ACP_SQUAD" } }, // coached by their Academy team's coach
       include: {
         division: true,
         facility: true,

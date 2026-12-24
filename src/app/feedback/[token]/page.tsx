@@ -66,13 +66,13 @@ export default async function FeedbackPage({
   const afterLesson = data.phase === "ALACARTE";
   const phaseLabel = afterLesson
     ? "your session"
-    : data.phase === "MIDSEASON" ? "how the season is going so far" : data.phase === "ENDSEASON" ? "the Fall season" : "your experience";
+    : data.phase === "MIDSEASON" ? "how the season is going so far" : data.phase === "ENDSEASON" ? "the season" : "your experience";
 
   return shell(
     <div>
       <h1 className="text-2xl font-bold text-slate-900">{afterLesson ? "Thanks for training with us! 🎾" : "Thanks for a great season! 🎾"}</h1>
       <p className="mt-2 text-slate-600">
-        {person ? `Hi ${person.firstName}! ` : ""}Thank you for {afterLesson ? "your session with PURE Academy" : "being part of the PURE Academy Fall Season"}. We&apos;d love a quick note on {phaseLabel} — and if a coach made a difference, tell us (we may feature it on their profile).
+        {person ? `Hi ${person.firstName}! ` : ""}Thank you for {afterLesson ? "your session with PURE Academy" : "being part of PURE Academy this season"}. We&apos;d love a quick note on {phaseLabel} — and if a coach made a difference, tell us (we may feature it on their profile).
       </p>
       <FeedbackForm token={token} coaches={coaches} defaultCoachId={data.coachId} defaultName={person ? `${person.firstName} ${person.lastName}` : ""} />
     </div>

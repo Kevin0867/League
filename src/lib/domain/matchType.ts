@@ -3,7 +3,9 @@
 // single source of truth so the score form, the standings engine input, and the
 // hub badges never disagree.
 
-export type MatchTypeKey = "TEAM_3" | "TEAM_5" | "SINGLE_LINE";
+import { ROTATION_SLOTS, rotationLabel } from "@/lib/domain/rotation";
+
+export type MatchTypeKey = "TEAM_3" | "TEAM_5" | "SINGLE_LINE" | "ROTATION_6";
 
 export type MatchTypeConfig = {
   key: MatchTypeKey;
@@ -47,7 +49,20 @@ export const MATCH_TYPES: MatchTypeConfig[] = [
   },
 ];
 
+/// Spring 2027 on: four numbered players a side, three rounds on two courts, six
+/// games. Set by the season's format, never picked per match — so it isn't in
+/// MATCH_TYPES, which is the picker for line-based seasons.
+export const ROTATION_MATCH: MatchTypeConfig = {
+  key: "ROTATION_6",
+  label: "Rotation match — 4 players, 6 games",
+  short: "6 games",
+  hint: "Four numbered players a side. Three rounds on two courts, one game each; most games wins.",
+  lines: 6,
+  exhibitionLine: null,
+};
+
 export function matchTypeConfig(key: string | null | undefined): MatchTypeConfig {
+  if (key === ROTATION_MATCH.key) return ROTATION_MATCH;
   return MATCH_TYPES.find((m) => m.key === key) ?? MATCH_TYPES[0];
 }
 
@@ -61,6 +76,10 @@ export function matchTypeShort(key: string | null | undefined): string {
 
 /// Label for a single line under a given format (Line N, or "Exhibition").
 export function lineLabel(line: number, cfg: MatchTypeConfig): string {
+  if (cfg.key === ROTATION_MATCH.key) {
+    const slot = ROTATION_SLOTS.find((s) => s.line === line);
+    if (slot) return rotationLabel(slot);
+  }
   return cfg.exhibitionLine === line ? "Exhibition" : `Line ${line}`;
 }
 

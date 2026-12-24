@@ -2,7 +2,8 @@ import "server-only";
 import { prisma } from "@/lib/db";
 import { DOW, isBookable } from "@/lib/domain/facilityWindows";
 import { phoenixDateInput } from "@/lib/time";
-import { toMin, addMinutesHHMM, phoenixHHMM } from "@/lib/domain/courtHold";
+import { toMin, addMinutesHHMM, phoenixHHMM, rotationWindow } from "@/lib/domain/courtHold";
+import { ROTATION_COURTS } from "@/lib/domain/rotation";
 import { phoenixWallTimeToUtc } from "@/lib/domain/ics";
 
 // The open-slot engine: given a coach, a facility, and a lesson length, return the
@@ -87,7 +88,7 @@ export async function openLessonSlots(opts: {
     prisma.availabilityException.findMany({ where: { coachId: opts.coachId, date: { gte: win.start, lt: win.end } }, select: { date: true, startTime: true, endTime: true, kind: true } }),
     prisma.courtHold.findMany({ where: { facilityId: opts.facilityId, releasedAt: null, date: { gte: win.start, lt: win.end } }, select: { date: true, startTime: true, endTime: true, courtCount: true } }),
     prisma.session.findMany({ where: { facilityId: opts.facilityId, status: { notIn: ["CANCELLED", "RESCHEDULED"] }, date: { gte: win.start, lt: win.end } }, select: { date: true, startTime: true, endTime: true, courtCount: true } }),
-    prisma.fixture.findMany({ where: { facilityId: opts.facilityId, status: { not: "CANCELLED" }, scheduledAt: { gte: win.start, lt: win.end } }, select: { scheduledAt: true } }),
+    prisma.fixture.findMany({ where: { facilityId: opts.facilityId, status: { not: "CANCELLED" }, scheduledAt: { gte: win.start, lt: win.end } }, select: { scheduledAt: true, matchType: true } }),
     prisma.alaCarteBooking.findMany({ where: { coachId: opts.coachId, status: { notIn: ["CANCELLED", "DECLINED"] }, scheduledAt: { gte: win.start, lt: win.end } }, select: { scheduledAt: true, offering: { select: { lengthMin: true } } } }),
     prisma.session.findMany({ where: { coaches: { some: { coachId: opts.coachId } }, status: { notIn: ["CANCELLED", "RESCHEDULED"] }, date: { gte: win.start, lt: win.end } }, select: { date: true, startTime: true, endTime: true } }),
     // Phone-calendar busy-import (Phase 6): times the coach is committed elsewhere.
@@ -120,7 +121,15 @@ export async function openLessonSlots(opts: {
   for (const h of holds) { const d = phoenixDateInput(h.date); const a = facHoldByDay.get(d) ?? []; a.push({ iv: { s: toMin(h.startTime), e: toMin(h.endTime) }, n: h.courtCount || 1 }); facHoldByDay.set(d, a); }
   const facSessByDay = new Map<string, { iv: Iv; n: number }[]>();
   for (const se of facSessions) { const d = phoenixDateInput(se.date); const a = facSessByDay.get(d) ?? []; a.push({ iv: { s: toMin(se.startTime), e: toMin(se.endTime) }, n: se.courtCount || 1 }); facSessByDay.set(d, a); }
-  const matchDays = new Set(facFixtures.map((f) => phoenixDateInput(f.scheduledAt)));
+  // Rotation matches hold two courts for their own two hours; a Fall-format match
+  // still holds the venue for the evening.
+  for (const f of facFixtures) {
+    const w = rotationWindow(f);
+    if (!w) continue;
+    const d = phoenixDateInput(f.scheduledAt);
+    const a = facSessByDay.get(d) ?? []; a.push({ iv: { s: w.start, e: w.end }, n: ROTATION_COURTS }); facSessByDay.set(d, a);
+  }
+  const matchDays = new Set(facFixtures.filter((f) => !rotationWindow(f)).map((f) => phoenixDateInput(f.scheduledAt)));
   const coachBusyByDay = new Map<string, Iv[]>();
   const pushBusy = (day: string, iv: Iv) => { const a = coachBusyByDay.get(day) ?? []; a.push(iv); coachBusyByDay.set(day, a); };
   // Existing lessons per day — for the daily cap.

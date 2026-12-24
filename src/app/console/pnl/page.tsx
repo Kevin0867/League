@@ -1,3 +1,4 @@
+import { isRotation } from "@/lib/domain/seasonCalendar";
 import { PageHeader } from "@/components/RoadmapNote";
 import { requireAdmin } from "@/lib/rbac";
 import { mintConsoleTicket } from "@/lib/auth";
@@ -34,8 +35,8 @@ export default async function PnlPage({ searchParams }: { searchParams: Promise<
 
   // The active season drives the month presets and the season-wide view.
   const season =
-    (await prisma.season.findFirst({ where: { active: true, program: "PURE_ACADEMY" }, select: { name: true, startDate: true, endDate: true } })) ??
-    (await prisma.season.findFirst({ where: { active: true }, select: { name: true, startDate: true, endDate: true } }));
+    (await prisma.season.findFirst({ where: { active: true, program: "PURE_ACADEMY" }, select: { name: true, startDate: true, endDate: true, matchFormat: true } })) ??
+    (await prisma.season.findFirst({ where: { active: true }, select: { name: true, startDate: true, endDate: true, matchFormat: true } }));
   const seasonMonths = season ? monthsFromTo(season.startDate, season.endDate) : [];
 
   // Statement basis: booked (collected / committed) vs forecast (full projection).
@@ -135,7 +136,7 @@ export default async function PnlPage({ searchParams }: { searchParams: Promise<
         <p className="text-xs text-slate-400">
           {basis === "booked"
             ? "Booked: revenue actually collected and delivered/committed expenses only."
-            : "Forecast: full projection — scheduled/outstanding revenue and every expense line, incl. court + coach pay for practices AND league/championship nights. Each team's coach earns 12 sessions for the season ($1,200/team): 6 practices, 5 league nights, and the championship."}
+            : "Forecast: full projection — scheduled/outstanding revenue and every expense line, incl. court + coach pay." + (isRotation(season) ? " Coaches are paid per practice; ACP matches add court cost only." : " Each team's coach earns 12 sessions for the season ($1,200/team): 6 practices, 5 league nights, and the championship.")}
         </p>
         {!valid && <p className="text-sm text-rose-700">The “from” date needs to be on or before the “to” date.</p>}
         {/* Export the statement exactly as shown (this range + basis), and the

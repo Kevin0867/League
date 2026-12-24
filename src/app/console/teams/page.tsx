@@ -110,13 +110,14 @@ export default async function TeamBuildBoard({
   const activeId = stats.season?.id;
   const [activeSeasonCount, otherSeasonTeams, testTeams, hiddenTeamsWithMembers, assignedNoTeam] = await Promise.all([
     prisma.season.count({ where: { active: true, program: "PURE_ACADEMY" } }),
-    activeId ? prisma.team.count({ where: { seasonId: { not: activeId }, isTest: false } }) : prisma.team.count(),
+    activeId ? prisma.team.count({ where: { seasonId: { not: activeId }, isTest: false, origin: { not: "ACP_SQUAD" } } }) : prisma.team.count(),
     activeId ? prisma.team.count({ where: { seasonId: activeId, isTest: true } }) : Promise.resolve(0),
     // The smoking gun: teams that HAVE players but are hidden (test-flagged or in
     // another season). These are the "assigned but missing from Teams" ones.
     prisma.team.findMany({
       where: {
         members: { some: {} },
+        origin: { not: "ACP_SQUAD" }, // listed on the League page
         OR: [{ isTest: true }, ...(activeId ? [{ seasonId: { not: activeId } }] : [])],
       },
       select: { id: true, name: true, isTest: true, divisionCode: true, season: { select: { name: true, active: true } }, _count: { select: { members: true } } },

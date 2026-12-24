@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { formatDate } from "@/lib/time";
+import { fixtureWhen, formatDate } from "@/lib/time";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { actorFromForm } from "@/lib/auth";
@@ -9,8 +9,11 @@ import { dispatchMessage } from "@/lib/messaging";
 import { roundRobin, leagueWeekDates, LEAGUE_WEEKS } from "@/lib/domain/fixtures";
 import { groupTeamsIntoBrackets } from "@/lib/domain/bracketGroups";
 import { deriveDivisionCode } from "@/lib/domain/teamName";
-import { leagueStartDate, FIRST_LEAGUE_WEEK } from "@/lib/domain/seasonCalendar";
-import { teamConfirmation, shouldEscalate } from "@/lib/domain/availability";
+import { defaultMatchFormat, isRotation, leagueStartDate, leagueWeeks, seasonWeeks, FIRST_LEAGUE_WEEK } from "@/lib/domain/seasonCalendar";
+import { ROTATION_COURTS, ROTATION_MINUTES, ROTATION_SCORING, ROTATION_SLOTS, ROTATION_TYPE, gameScoreError, rotationLabel, rotationLineup } from "@/lib/domain/rotation";
+import { ensureRotationLines, generateRotationFixtures, matchTeamIdsForPerson, syncSquads, writeRotationLineup } from "@/lib/domain/rotationMatch";
+import { addMinutesHHMM, isCourtTimeFree } from "@/lib/domain/courtHold";
+import { teamConfirmation, shouldEscalate, minConfirmedPlayers } from "@/lib/domain/availability";
 import { validateLineup, type LineupPair } from "@/lib/domain/lineup";
 import { matchTypeConfig, isCountingLine } from "@/lib/domain/matchType";
 import { scoringFromForm, scoringFormatOf, maxGames } from "@/lib/domain/scoringFormat";
@@ -21,9 +24,11 @@ import { lineTemplate } from "@/lib/domain/lineCategory";
 // unlike a server action they don't re-render inline under the cookieless POST
 // and bounce through the console layout's auth. Handles all seven league ops.
 export const dynamic = "force-dynamic";
+// Generating a Spring schedule checks every match against the courts.
+export const maxDuration = 300;
 
 // [id] ops redirect back to the fixture page; top-level ops to the league index.
-const FIXTURE_OPS = new Set(["submitLineup", "submitLineups", "enterScores", "acceptScores", "disputeScores", "setScoringFormat", "applyLineTemplate", "addLine", "removeLine", "setLinePairs", "recordForfeit", "submitToDupr"]);
+const FIXTURE_OPS = new Set(["submitLineup", "submitLineups", "setRotationLineup", "enterScores", "acceptScores", "disputeScores", "setScoringFormat", "applyLineTemplate", "addLine", "removeLine", "setLinePairs", "recordForfeit", "submitToDupr", "markDuprEntered"]);
 
 // Most-recent pair a team fielded at a category+rank this season — used to carry
 // a pairing forward to the next match (they stay together for the tournament,
@@ -50,6 +55,14 @@ async function lastPairFor(
     : [line.awayPlayer1Id, line.awayPlayer2Id];
 }
 
+/** Why a rotation match can't use its venue's courts, or null. An admin can tick
+ *  "schedule anyway" (force) to override. */
+async function rotationCourtClash(form: FormData, facilityId: string | null, day: string, time: string, fixtureId?: string): Promise<string | null> {
+  if (!facilityId || !/^\d{4}-\d{2}-\d{2}$/.test(day) || form.get("force") === "1") return null;
+  const free = await isCourtTimeFree(facilityId, day, time, addMinutesHHMM(time, ROTATION_MINUTES), ROTATION_COURTS, null, { fixtureId });
+  return free.ok ? null : `Not scheduled: ${free.reason ?? "the courts are taken"} at that location and time. Pick another, or tick "Schedule anyway".`;
+}
+
 export async function POST(req: Request) {
   const origin = new URL(req.url).origin;
   const formData = await req.formData();
@@ -61,35 +74,45 @@ export async function POST(req: Request) {
   const returnToRaw = String(formData.get("returnTo") ?? "").trim();
   const returnTo = returnToRaw.startsWith("/") && !returnToRaw.startsWith("//") ? returnToRaw : "";
   const basePath = returnTo || (FIXTURE_OPS.has(op) ? `/console/league/${fixtureId}` : "/console/league");
-  const back = (qs: string) => NextResponse.redirect(new URL(`${basePath}${qs}`, origin), 303);
+  // The League page shows the live season unless told otherwise, so an action on
+  // another one (setting Spring up while Fall is live) returns to that season.
+  let viewing = "";
+  const back = (qs: string) => NextResponse.redirect(new URL(`${basePath}${qs}${viewing}`, origin), 303);
 
   const actor = await actorFromForm(formData);
   if (!actor) return back("?err=auth");
+  if (basePath === "/console/league") {
+    const sid = String(formData.get("seasonId") ?? "") || (fixtureId ? (await prisma.fixture.findUnique({ where: { id: fixtureId }, select: { seasonId: true } }))?.seasonId : "");
+    const shown = sid ? await prisma.season.findUnique({ where: { id: sid }, select: { active: true } }) : null;
+    if (shown && !shown.active) viewing = `&season=${sid}`;
+  }
   const schedulingAdmin = can(actor.roles, "manageScheduling");
 
-  // A coach may enter their OWN team's scores (as a proposal) and accept or
-  // dispute the OPPONENT'S proposal — nothing else. Everything else stays behind
-  // the scheduling-admin gate (requireLeagueManager).
-  const COACH_OPS = new Set(["enterScores", "acceptScores", "disputeScores"]);
+  // A coach — or an outside team's captain — may submit their OWN team's line-up
+  // and scores (as a proposal), and accept or dispute the OPPONENT'S proposal —
+  // nothing else. Everything else stays behind the scheduling-admin gate.
+  const COACH_OPS = new Set(["enterScores", "acceptScores", "disputeScores", "setRotationLineup"]);
   if (!schedulingAdmin) {
     if (!COACH_OPS.has(op) || !fixtureId) return back("?err=auth");
     const user = await prisma.user.findUnique({ where: { id: actor.userId }, select: { personId: true } });
-    const coach = user?.personId ? await prisma.coach.findUnique({ where: { personId: user.personId }, select: { id: true } }) : null;
-    if (!coach) return back("?err=auth");
-    const myTeams = await prisma.team.findMany({
-      where: { OR: [{ coachId: coach.id }, { assistantCoaches: { some: { coachId: coach.id } } }] },
-      select: { id: true },
-    });
-    const myTeamIds = new Set(myTeams.map((t) => t.id));
-    const fx = await prisma.fixture.findUnique({ where: { id: fixtureId }, select: { homeTeamId: true, awayTeamId: true, scoreProposedById: true } });
+    const mine = new Set(await matchTeamIdsForPerson(user?.personId));
+    if (!mine.size) return back("?err=auth");
+    const fx = await prisma.fixture.findUnique({ where: { id: fixtureId }, select: { homeTeamId: true, awayTeamId: true, scoreProposedById: true, status: true, scoreStatus: true } });
     if (!fx) return back("?err=nofixture");
-    const myTeamId = [fx.homeTeamId, fx.awayTeamId].find((id) => id && myTeamIds.has(id)) ?? null;
-    if (!myTeamId) return back("?err=notyours");
+    // One coach can run both sides — an Academy team's two squads can meet.
+    const myTeams = [fx.homeTeamId, fx.awayTeamId].filter((id): id is string => !!id && mine.has(id));
+    if (!myTeams.length) return back("?err=notyours");
     if (op === "enterScores") {
-      formData.set("enteredBy", myTeamId); // coaches always propose as their own team
+      if (["COMPLETED", "FORFEITED"].includes(fx.status)) return back("?err=final");
+      if (fx.scoreStatus === "PROPOSED" && !myTeams.includes(fx.scoreProposedById ?? "")) return back("?err=answerfirst");
+      const chosen = String(formData.get("enteredBy") ?? "");
+      formData.set("enteredBy", myTeams.includes(chosen) ? chosen : myTeams[0]); // always as their own team
+    } else if (op === "setRotationLineup") {
+      if (!myTeams.includes(String(formData.get("teamId") ?? ""))) return back("?err=notyours");
+      if (["COMPLETED", "FORFEITED"].includes(fx.status) || fx.scoreStatus === "PROPOSED") return back("?err=lineuplocked");
     } else {
       // accept/dispute only the opponent's pending proposal
-      if (!fx.scoreProposedById || fx.scoreProposedById === myTeamId) return back("?err=notyours");
+      if (!fx.scoreProposedById || !myTeams.some((id) => id !== fx.scoreProposedById)) return back("?err=notyours");
     }
   }
 
@@ -109,6 +132,19 @@ export async function POST(req: Request) {
       const matchType = String(formData.get("matchType") ?? "").trim();
       const courts = String(formData.get("courtAllocation") ?? "").trim();
       const scheduledAt = dateStr ? new Date(`${dateStr}T${timeStr}`) : null;
+      const before = await prisma.fixture.findUnique({ where: { id }, select: { matchType: true, homeTeamId: true, awayTeamId: true, scheduledAt: true, facilityId: true, status: true } });
+      if (!before) return back("?err=nofixture");
+      const rotation = before.matchType === ROTATION_TYPE;
+      if (homeTeamId && homeTeamId === awayTeamId) return back("?err=matchsame");
+      if (rotation && scheduledAt && !isNaN(scheduledAt.getTime()) && (scheduledAt.getTime() !== before.scheduledAt.getTime() || facilityId !== before.facilityId)) {
+        const clash = await rotationCourtClash(formData, facilityId, dateStr, timeStr, id);
+        if (clash) return back(`?err=courts&msg=${encodeURIComponent(clash)}`);
+      }
+      // A line-up belongs to the team that submitted it.
+      if (rotation && before.status !== "COMPLETED") {
+        if (homeTeamId !== before.homeTeamId) await prisma.lineMatchup.updateMany({ where: { fixtureId: id }, data: { homePlayer1Id: null, homePlayer2Id: null } });
+        if (awayTeamId !== before.awayTeamId) await prisma.lineMatchup.updateMany({ where: { fixtureId: id }, data: { awayPlayer1Id: null, awayPlayer2Id: null } });
+      }
       await prisma.fixture.update({
         where: { id },
         data: {
@@ -116,7 +152,7 @@ export async function POST(req: Request) {
           facilityId,
           homeTeamId,
           awayTeamId,
-          ...(matchType ? { matchType } : {}),
+          ...(matchType && !rotation ? { matchType } : {}),
           ...(courts ? { courtAllocation: courts } : {}),
           ...(status ? { status } : {}),
         },
@@ -138,7 +174,7 @@ export async function POST(req: Request) {
 
       await prisma.season.updateMany({ where: { program: "ACP", active: true }, data: { active: false } });
       const season = await prisma.season.create({
-        data: { name, program: "ACP", startDate, endDate, active: true },
+        data: { name, program: "ACP", startDate, endDate, active: true, matchFormat: defaultMatchFormat(startDate) },
       });
       await audit({ actorId: actor.userId, entityType: "Season", entityId: season.id, action: "league.create", summary: `Created ACP league ${name}` });
       return back("?ok=createLeague");
@@ -163,6 +199,24 @@ export async function POST(req: Request) {
       const matchType = String(formData.get("matchType") ?? "TEAM_3").trim() || "TEAM_3";
       const courts = String(formData.get("courtAllocation") ?? "").trim() || null;
       const fmt = scoringFromForm((k) => (formData.get(k) as string | null));
+      const season = await prisma.season.findUnique({ where: { id: seasonId } });
+      if (!season) return back("?err=noseason");
+
+      // Rotation seasons have one match format, and number a match by the league
+      // week its date falls in (0 = outside the published league weeks).
+      if (isRotation(season)) {
+        const clash = await rotationCourtClash(formData, facilityId, dateStr, timeStr);
+        if (clash) return back(`?err=courts&msg=${encodeURIComponent(clash)}`);
+        const fixture = await prisma.fixture.create({
+          data: {
+            seasonId, scheduledAt, facilityId, homeTeamId, awayTeamId, status: "SCHEDULED",
+            weekNumber: leagueWeeks(seasonWeeks(season)).findIndex((w) => dateStr >= w.startISO && dateStr <= w.endISO) + 1,
+            matchType: ROTATION_TYPE, courtAllocation: courts ?? `${ROTATION_COURTS} courts`, ...ROTATION_SCORING,
+          },
+        });
+        await audit({ actorId: actor.userId, entityType: "Fixture", entityId: fixture.id, action: "fixture.add", summary: homeTeamId && awayTeamId ? "Scheduled a match" : "Reserved a match slot (teams TBD)" });
+        return back("?ok=addMatch");
+      }
 
       const agg = await prisma.fixture.aggregate({ where: { seasonId }, _max: { weekNumber: true } });
       const weekNumber = (agg._max.weekNumber ?? 0) + 1;
@@ -216,8 +270,14 @@ export async function POST(req: Request) {
       const seasonId = String(formData.get("seasonId") ?? "");
       if (!seasonId) return back("?err=noseason");
       const inLeague = (await prisma.leagueTeam.findMany({ where: { seasonId }, select: { teamId: true } })).map((r) => r.teamId);
+      const season = await prisma.season.findUnique({ where: { id: seasonId }, select: { matchFormat: true } });
       const teams = await prisma.team.findMany({
-        where: inLeague.length ? { id: { notIn: inLeague } } : {},
+        where: {
+          ...(inLeague.length ? { id: { notIn: inLeague } } : {}),
+          // A rotation league is played by that season's 4-player teams, not by
+          // Academy teams of eight or an earlier season's rosters.
+          ...(isRotation(season) ? { seasonId, origin: { not: "PURE_ACADEMY" }, isTest: false } : {}),
+        },
         select: { id: true },
       });
       if (teams.length) {
@@ -290,6 +350,27 @@ export async function POST(req: Request) {
       const existing = await prisma.fixture.count({ where: { seasonId: season.id } });
       if (existing > 0) return back("?err=hasfixtures");
 
+      if (isRotation(season)) {
+        const day = String(formData.get("matchDay") ?? "").trim();
+        const time = String(formData.get("matchTime") ?? "").trim();
+        if (!/^(MON|TUE|WED|THU|FRI|SAT|SUN)$/.test(day) || !/^\d{2}:\d{2}$/.test(time)) return back("?err=matchslot");
+        const r = await generateRotationFixtures(season, { day, time });
+        if (!r.brackets) return back("?err=fewteams");
+        const notes = [
+          r.skipped.length ? `Skipped (needs 2+ teams): ${r.skipped.join(", ")}.` : "",
+          r.byes.length ? `Odd number of teams, so one sits out each week: ${r.byes.join(", ")}.` : "",
+          r.moved ? `${r.moved} moved to another time that day because courts or players were busy.` : "",
+          r.noCourt ? `${r.noCourt} still need a location — no two courts were free that day.` : "",
+          r.fewCourts.length ? `${r.fewCourtMatches} need a location because the home venue is listed with fewer than ${ROTATION_COURTS} courts in Facilities: ${r.fewCourts.join(", ")}.` : "",
+          r.noFacility ? `${r.noFacility} have no location because the home team has no facility set.` : "",
+        ].filter(Boolean).join(" ");
+        await audit({ actorId: actor.userId, entityType: "Season", entityId: season.id, action: "GENERATE_FIXTURES", summary: `Generated ${r.created} home-and-away matches across ${r.brackets} bracket(s), ${day} ${time}. ${notes}`.trim() });
+        revalidatePath("/console/league");
+        revalidatePath("/schedule");
+        revalidatePath("/standings");
+        return back(`?ok=generateRotation&n=${r.created}&msg=${encodeURIComponent(notes)}`);
+      }
+
       // The roster is the explicit league membership (LeagueTeam). Teams compete
       // ONLY within their own gender + skill-level bracket (women vs women, men vs
       // men, HS vs HS; 3.0 women vs 3.0 women), so we build a SEPARATE round-robin
@@ -350,6 +431,39 @@ export async function POST(req: Request) {
       return back(`?ok=generateFixtures&brackets=${playableGroups.length}${skipped.length ? `&skipped=${encodeURIComponent(skipped.map((g) => g.label).join(", "))}` : ""}`);
     }
 
+    // Draw the 4-player ACP squads from this season's Academy teams, or bring
+    // squads already drawn back in line with the Academy rosters.
+    case "syncSquads": {
+      const seasonId = String(formData.get("seasonId") ?? "");
+      const season = seasonId ? await prisma.season.findUnique({ where: { id: seasonId }, select: { matchFormat: true } }) : null;
+      if (!season || !isRotation(season)) return back("?err=noseason");
+      const r = await syncSquads(seasonId, actor.userId);
+      if (!r || !r.teamsRead) return back("?err=noacademy");
+      const notes = [
+        `${r.created} ACP team${r.created === 1 ? "" : "s"} created from ${r.teamsRead} Academy team${r.teamsRead === 1 ? "" : "s"}.`,
+        r.added || r.removed ? `${r.added} player${r.added === 1 ? "" : "s"} added and ${r.removed} removed to match the Academy rosters.` : "",
+        r.short.length ? `Fewer than 8 players, so one ACP team instead of two: ${r.short.join(", ")}.` : "",
+        r.tooFew.length ? `Fewer than 4 players, so none yet: ${r.tooFew.join(", ")}.` : "",
+      ].filter(Boolean).join(" ");
+      revalidatePath("/console/league");
+      revalidatePath("/console/teams");
+      return back(`?ok=syncSquads&msg=${encodeURIComponent(notes)}`);
+    }
+
+    // Move one player between an Academy team's A and B squads. Silent: the family
+    // is already on the Academy team, so there is nothing to bill or announce.
+    case "moveSquadPlayer": {
+      const personId = String(formData.get("personId") ?? "");
+      const from = await prisma.team.findUnique({ where: { id: String(formData.get("fromTeamId") ?? "") }, select: { id: true, name: true, parentTeamId: true, seasonId: true } });
+      const to = from?.parentTeamId ? await prisma.team.findFirst({ where: { parentTeamId: from.parentTeamId, seasonId: from.seasonId, id: { not: from.id } }, select: { id: true, name: true } }) : null;
+      if (!from || !to) return back("?err=noteam");
+      const moved = await prisma.teamMember.updateMany({ where: { teamId: from.id, personId }, data: { teamId: to.id } });
+      if (!moved.count) return back("?err=notonroster");
+      await audit({ actorId: actor.userId, entityType: "Team", entityId: to.id, action: "acp.squad.move", summary: `Moved a player from ${from.name} to ${to.name}` });
+      revalidatePath("/console/league");
+      return back("?ok=moveSquadPlayer");
+    }
+
     case "sendMatchNotice": {
       const fixture = await prisma.fixture.findUnique({
         where: { id: fixtureId },
@@ -357,7 +471,7 @@ export async function POST(req: Request) {
       });
       if (!fixture) return back("?err=nofixture");
 
-      const detail = `${fixture.homeTeam?.name} vs ${fixture.awayTeam?.name} on ${formatDate(fixture.scheduledAt)} at ${fixture.facility?.name ?? "the hub venue"} (${fixture.courtAllocation ?? "courts TBA"}). Please confirm availability in your portal.`;
+      const detail = `${fixture.homeTeam?.name} vs ${fixture.awayTeam?.name} on ${fixtureWhen(fixture)} at ${fixture.facility?.name ?? (fixture.matchType === ROTATION_TYPE ? "a location to be confirmed" : "the hub venue")} (${fixture.courtAllocation ?? "courts TBA"}). Please confirm availability in your portal.`;
 
       for (const teamId of [fixture.homeTeamId, fixture.awayTeamId].filter(Boolean) as string[]) {
         await dispatchMessage({
@@ -395,9 +509,9 @@ export async function POST(req: Request) {
         const statuses = team.members.map(
           (m) => fixture.confirmations.find((c) => c.personId === m.personId)?.status ?? "UNCONFIRMED"
         );
-        const tc = teamConfirmation(team.id, team.name, team.members.length, statuses);
+        const tc = teamConfirmation(team.id, team.name, team.members.length, statuses, fixture.matchType);
         if (shouldEscalate(fixture.scheduledAt, now, tc)) {
-          atRisk.push(`${team.name} (${tc.confirmedPlaying}/${6} confirmed)`);
+          atRisk.push(`${team.name} (${tc.confirmedPlaying}/${minConfirmedPlayers(fixture.matchType)} confirmed)`);
         }
       }
 
@@ -549,6 +663,25 @@ export async function POST(req: Request) {
       return back("?ok=submitLineup");
     }
 
+    // One side's four numbered players for a rotation match. The rotation itself
+    // is fixed, so four names fill all six games.
+    case "setRotationLineup": {
+      const teamId = String(formData.get("teamId") ?? "");
+      const fixture = await prisma.fixture.findUnique({ where: { id: fixtureId }, select: { matchType: true, homeTeamId: true, awayTeamId: true } });
+      if (!fixture || fixture.matchType !== ROTATION_TYPE) return back("?err=nofixture");
+      const side = teamId === fixture.homeTeamId ? "HOME" : teamId === fixture.awayTeamId ? "AWAY" : null;
+      if (!teamId || !side) return back("?err=noteam");
+      const four = [1, 2, 3, 4].map((n) => String(formData.get(`p${n}`) ?? "").trim());
+      if (four.some((id) => !id)) return back("?err=fourplayers");
+      if (new Set(four).size !== 4) return back("?err=dupplayer");
+      const onRoster = await prisma.teamMember.count({ where: { teamId, personId: { in: four } } });
+      if (onRoster !== 4) return back("?err=notonroster");
+      await writeRotationLineup(fixtureId, side, four);
+      await audit({ actorId: actor.userId, entityType: "Fixture", entityId: fixtureId, action: "LINEUP", summary: `${side === "HOME" ? "Home" : "Away"} line-up set (players 1–4)` });
+      revalidatePath(`/console/league/${fixtureId}`);
+      return back("?ok=setRotationLineup");
+    }
+
     // Enter line-by-line scores. Who is entering decides what happens:
     //   • "OFFICIAL" (admin authority) → scores are final: match COMPLETED,
     //     scoreStatus ACCEPTED, DUPR queued. Admins can enter or overwrite any
@@ -563,6 +696,23 @@ export async function POST(req: Request) {
       const gameCount = maxGames(scoringFormatOf(fixture));
       const enteredBy = String(formData.get("enteredBy") ?? "OFFICIAL").trim();
       const proposal = enteredBy !== "OFFICIAL" && (enteredBy === fixture.homeTeamId || enteredBy === fixture.awayTeamId);
+
+      // A rotation match is six finished games to 11, win by 2 — all or nothing,
+      // because standings compare total games. Checked before anything is saved.
+      if (fixture.matchType === ROTATION_TYPE) {
+        for (const slot of ROTATION_SLOTS) {
+          const raw = [formData.get(`l${slot.line}_g1_h`), formData.get(`l${slot.line}_g1_a`)].map((v) => String(v ?? "").trim());
+          if (raw.some((v) => v === "")) return back("?err=sixgames");
+          const why = gameScoreError(Number(raw[0]), Number(raw[1]), fixture.pointsTo);
+          if (why) return back(`?err=badscore&msg=${encodeURIComponent(`${rotationLabel(slot)} (${raw[0]}–${raw[1]}): ${why}.`)}`);
+        }
+        await ensureRotationLines(fixtureId);
+        if (proposal) {
+          const side = enteredBy === fixture.homeTeamId ? "HOME" : "AWAY";
+          const saved = await prisma.lineMatchup.findMany({ where: { fixtureId } });
+          if (rotationLineup(saved, side).some((id) => !id)) return back("?err=lineupfirst");
+        }
+      }
 
       // Score into the fixture's set of lines. When lines have been set up
       // (categorized: Men's #1, Women's #1 …) we update their games in place so
@@ -714,8 +864,9 @@ export async function POST(req: Request) {
     // Set the scoring format for a fixture (serve type, points-to, win-by-2,
     // rally freeze, games-to-win) from the match page.
     case "setScoringFormat": {
-      const fixture = await prisma.fixture.findUnique({ where: { id: fixtureId }, select: { id: true } });
+      const fixture = await prisma.fixture.findUnique({ where: { id: fixtureId }, select: { id: true, matchType: true } });
       if (!fixture) return back("?err=nofixture");
+      if (fixture.matchType === ROTATION_TYPE) return back("?err=fixedformat");
       const fmt = scoringFromForm((k) => (formData.get(k) as string | null));
       await prisma.fixture.update({
         where: { id: fixtureId },
@@ -846,7 +997,7 @@ export async function POST(req: Request) {
           audienceType: "TEAM", audienceRef: teamId,
           channels: ["IN_APP", "EMAIL"], triggerType: "FORFEIT_RECORDED",
           subject: "Forfeit recorded",
-          body: `The fixture on ${formatDate(fixture.scheduledAt)} was recorded as a forfeit (3–0). ${team.forfeitCount >= 2 ? "This is the team's second forfeit — Championship eligibility is now ended pending joint exception." : ""}`,
+          body: `The fixture on ${formatDate(fixture.scheduledAt)} was recorded as a forfeit (${fixture.matchType === ROTATION_TYPE ? "6–0" : "3–0"}). ${team.forfeitCount >= 2 ? "This is the team's second forfeit — Championship eligibility is now ended pending joint exception." : ""}`,
         });
       }
       const admins = await prisma.user.findMany({ where: { role: { in: ["ADMIN", "DIRECTOR", "COO"] }, personId: { not: null } }, select: { personId: true } });
@@ -869,12 +1020,20 @@ export async function POST(req: Request) {
       if (!fixture) return back("?err=nofixture");
       if (fixture.status === "FORFEITED") return back("?err=forfeited");
 
-      // Reconcile identities: every player on a line must have a verified DUPR account.
-      const pairings = await prisma.pairing.findMany({
-        where: { teamId: { in: [fixture.homeTeamId, fixture.awayTeamId].filter(Boolean) as string[] }, weekNumber: fixture.weekNumber },
-        include: { playerA: true, playerB: true },
-      });
-      const players = pairings.flatMap((p) => [p.playerA, p.playerB]);
+      // Reconcile identities: every player on a line must have a verified DUPR
+      // account. Rotation matches name players on the lines; Fall used pairings.
+      let players: { firstName: string; lastName: string; duprId: string | null; duprVerified: boolean }[];
+      if (fixture.matchType === ROTATION_TYPE) {
+        const ids = [...rotationLineup(fixture.lines, "HOME"), ...rotationLineup(fixture.lines, "AWAY")];
+        if (ids.some((id) => !id)) return back("?err=bothlineups");
+        players = await prisma.person.findMany({ where: { id: { in: ids as string[] } } });
+      } else {
+        const pairings = await prisma.pairing.findMany({
+          where: { teamId: { in: [fixture.homeTeamId, fixture.awayTeamId].filter(Boolean) as string[] }, weekNumber: fixture.weekNumber },
+          include: { playerA: true, playerB: true },
+        });
+        players = pairings.flatMap((p) => [p.playerA, p.playerB]);
+      }
       const unverified = players.filter((pl) => !pl.duprId || !pl.duprVerified);
 
       const attempts = (fixture.duprSubmission?.attempts ?? 0) + 1;
@@ -890,17 +1049,27 @@ export async function POST(req: Request) {
         return back("?ok=submitToDupr");
       }
 
-      // Simulated successful submission — the real DUPR schema is confirmed before
-      // wiring the live client (§12). Every game is reported, including line 4.
+      // Nothing is sent from here: there is no DUPR connection. READY means every
+      // account is verified, so the result is safe to enter in DUPR by hand.
       await prisma.duprSubmission.upsert({
         where: { fixtureId },
-        create: { fixtureId, status: "SUBMITTED", attempts, submittedAt: new Date() },
-        update: { status: "SUBMITTED", attempts, submittedAt: new Date(), lastError: null },
+        create: { fixtureId, status: "READY", attempts },
+        update: { status: "READY", attempts, submittedAt: null, lastError: null },
       });
-      await audit({ actorId: actor.userId, entityType: "Fixture", entityId: fixtureId, action: "DUPR_SUBMITTED", summary: `Submitted to DUPR (attempt ${attempts})` });
+      await audit({ actorId: actor.userId, entityType: "Fixture", entityId: fixtureId, action: "DUPR_READY", summary: "DUPR accounts verified — ready to enter in DUPR" });
       revalidatePath(`/console/league/${fixtureId}`);
       revalidatePath("/console/league");
       return back("?ok=submitToDupr");
+    }
+
+    // An admin entered this result in DUPR themselves.
+    case "markDuprEntered": {
+      const sub = await prisma.duprSubmission.findUnique({ where: { fixtureId } });
+      if (sub?.status !== "READY") return back("?err=duprnotready");
+      await prisma.duprSubmission.update({ where: { fixtureId }, data: { status: "SUBMITTED", submittedAt: new Date(), lastError: null } });
+      await audit({ actorId: actor.userId, entityType: "Fixture", entityId: fixtureId, action: "DUPR_ENTERED", summary: "Marked as entered in DUPR" });
+      revalidatePath(`/console/league/${fixtureId}`);
+      return back("?ok=markDuprEntered");
     }
 
     default:

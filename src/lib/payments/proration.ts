@@ -1,5 +1,5 @@
 import "server-only";
-import { getSeasonWeeks, SEASON_WEEKS, SPRING_2027_WEEKS } from "@/lib/domain/seasonCalendar";
+import { seasonWeeks, type SeasonDates } from "@/lib/domain/seasonCalendar";
 import { phoenixDateInput } from "@/lib/time";
 
 // Season-fee proration. A player who joins after the season has started pays
@@ -11,35 +11,13 @@ import { phoenixDateInput } from "@/lib/time";
 export type SeasonWeekInfo = { currentWeek: number; totalWeeks: number; weeksRemaining: number };
 
 /** The season fields proration needs. */
-export type SeasonSpan = { calendar?: unknown; startDate?: Date | null; endDate?: Date | null };
+export type SeasonSpan = SeasonDates;
 
-const DAY_MS = 86_400_000;
-const isoDay = (d: Date) => d.toISOString().slice(0, 10);
-
-const PUBLISHED_CALENDARS = [SEASON_WEEKS, SPRING_2027_WEEKS];
-
-/** The season's numbered weeks: its own saved calendar, else the published
- *  calendar its dates fall in, else plain 7-day weeks from its start and end
- *  dates. Never another season's weeks — a Spring player priced off Fall's
- *  finished calendar would be billed as a final-week joiner. */
+/** The season's numbered weeks. seasonWeeks never borrows another season's
+ *  calendar — a Spring player priced off Fall's finished calendar would be billed
+ *  as a final-week joiner. */
 function numberedWeeks(season: SeasonSpan | null | undefined): { week: number; endISO: string }[] {
-  let calendar: unknown = season?.calendar;
-  const saved = Array.isArray(calendar) && calendar.length > 0;
-  if (!saved && season?.startDate && season?.endDate) {
-    const start = isoDay(season.startDate);
-    const end = isoDay(season.endDate);
-    const published = PUBLISHED_CALENDARS.find((w) => start <= w[w.length - 1].endISO && end >= w[0].startISO);
-    if (published) calendar = published;
-    else if (end >= start) {
-      const t0 = Date.parse(`${start}T00:00:00Z`);
-      const days = Math.round((Date.parse(`${end}T00:00:00Z`) - t0) / DAY_MS) + 1;
-      return Array.from({ length: Math.max(1, Math.ceil(days / 7)) }, (_, i) => ({
-        week: i + 1,
-        endISO: isoDay(new Date(t0 + (i * 7 + 6) * DAY_MS)),
-      }));
-    }
-  }
-  return getSeasonWeeks(calendar)
+  return seasonWeeks(season)
     .filter((w): w is typeof w & { week: number } => typeof w.week === "number")
     .sort((a, b) => a.week - b.week);
 }

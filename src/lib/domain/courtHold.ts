@@ -1,6 +1,7 @@
 import "server-only";
 import { prisma } from "@/lib/db";
 import { DOW, isBookable } from "@/lib/domain/facilityWindows";
+import { ROTATION_COURTS, ROTATION_MINUTES, ROTATION_TYPE } from "@/lib/domain/rotation";
 import { phoenixDateInput } from "@/lib/time";
 
 // Court-time conflict avoidance (PURE-internal). A lesson can only be booked when
@@ -30,6 +31,14 @@ const overlaps = (a0: number, a1: number, b0: number, b1: number) => a0 < b1 && 
 // the whole evening as taken on a match day so a lesson can't collide with it.
 const MATCH_WINDOW = { start: "17:00", end: "21:30" };
 
+/** The minutes of the day a rotation match runs, or null for any other format.
+ *  Fixture times are stored as wall-clock time in UTC. */
+export function rotationWindow(f: { scheduledAt: Date; matchType: string }): { start: number; end: number } | null {
+  if (f.matchType !== ROTATION_TYPE) return null;
+  const start = f.scheduledAt.getUTCHours() * 60 + f.scheduledAt.getUTCMinutes();
+  return { start, end: start + ROTATION_MINUTES };
+}
+
 function dayWindowUtc(day: string) {
   const start = new Date(`${day}T00:00:00Z`); start.setUTCDate(start.getUTCDate() - 1);
   const end = new Date(`${day}T00:00:00Z`); end.setUTCDate(end.getUTCDate() + 2);
@@ -50,6 +59,8 @@ export async function isCourtTimeFree(
   /** When rescheduling a lesson, ignore its own existing hold so it doesn't
    *  conflict with itself. Matches CourtHold.refId. */
   ignoreHoldRefId?: string | null,
+  /** Likewise when moving a match or a practice. */
+  ignore: { fixtureId?: string; sessionId?: string } = {},
 ): Promise<{ ok: boolean; reason?: string }> {
   const facility = await prisma.facility.findUnique({
     where: { id: facilityId },
@@ -66,16 +77,22 @@ export async function isCourtTimeFree(
   const win = dayWindowUtc(day);
   const [holds, sessions, fixtures] = await Promise.all([
     prisma.courtHold.findMany({ where: { facilityId, releasedAt: null, date: { gte: win.start, lt: win.end }, ...(ignoreHoldRefId ? { NOT: { refType: "LESSON", refId: ignoreHoldRefId } } : {}) }, select: { date: true, startTime: true, endTime: true, courtCount: true } }),
-    prisma.session.findMany({ where: { facilityId, status: { notIn: ["CANCELLED", "RESCHEDULED"] }, date: { gte: win.start, lt: win.end } }, select: { date: true, startTime: true, endTime: true, courtCount: true } }),
-    prisma.fixture.findMany({ where: { facilityId, status: { not: "CANCELLED" }, scheduledAt: { gte: win.start, lt: win.end } }, select: { scheduledAt: true } }),
+    prisma.session.findMany({ where: { facilityId, status: { notIn: ["CANCELLED", "RESCHEDULED"] }, date: { gte: win.start, lt: win.end } }, select: { id: true, date: true, startTime: true, endTime: true, courtCount: true } }),
+    prisma.fixture.findMany({ where: { facilityId, status: { not: "CANCELLED" }, scheduledAt: { gte: win.start, lt: win.end } }, select: { id: true, scheduledAt: true, matchType: true } }),
   ]);
 
   let used = 0;
   for (const h of holds) if (phoenixDateInput(h.date) === day && overlaps(s0, s1, toMin(h.startTime), toMin(h.endTime))) used += h.courtCount || 1;
-  for (const se of sessions) if (phoenixDateInput(se.date) === day && overlaps(s0, s1, toMin(se.startTime), toMin(se.endTime))) used += se.courtCount || 1;
+  for (const se of sessions) if (se.id !== ignore.sessionId && phoenixDateInput(se.date) === day && overlaps(s0, s1, toMin(se.startTime), toMin(se.endTime))) used += se.courtCount || 1;
 
-  // A match that evening occupies the venue — block the match window.
-  const matchDay = fixtures.some((f) => phoenixDateInput(f.scheduledAt) === day);
+  const today = fixtures.filter((f) => f.id !== ignore.fixtureId && phoenixDateInput(f.scheduledAt) === day);
+  // A rotation match takes two courts for its own two hours, not the whole venue.
+  for (const f of today) {
+    const m = rotationWindow(f);
+    if (m && overlaps(s0, s1, m.start, m.end)) used += ROTATION_COURTS;
+  }
+  // A Fall-format match that evening occupies the venue — block the match window.
+  const matchDay = today.some((f) => !rotationWindow(f));
   if (matchDay && overlaps(s0, s1, toMin(MATCH_WINDOW.start), toMin(MATCH_WINDOW.end))) {
     return { ok: false, reason: "match night at this venue" };
   }

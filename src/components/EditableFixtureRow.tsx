@@ -28,6 +28,8 @@ export function EditableFixtureRow({
   fixture: {
     id: string;
     weekNumber: number;
+    /** A rotation match still waiting for a venue. */
+    noLocation?: boolean;
     dateISO: string;
     timeHHMM: string;
     dateLabel: string;
@@ -60,7 +62,7 @@ export function EditableFixtureRow({
             <span className="text-[11px] text-slate-400">{fixture.scoringShort}</span>
           </span>
         </td>
-        <td className="hidden text-slate-600 md:table-cell">{fixture.facilityName}</td>
+        <td className="hidden text-slate-600 md:table-cell">{fixture.noLocation ? <span className="badge bg-amber-100 text-amber-800">needs a location</span> : fixture.facilityName}</td>
         <td>
           <span className="flex flex-wrap items-center gap-1">
             <StatusBadge status={fixture.status} />
@@ -116,12 +118,16 @@ export function EditableFixtureRow({
             <label className="label text-xs">Courts</label>
             <input name="courtAllocation" defaultValue={fixture.courtAllocation ?? ""} placeholder="Courts 1–4" className="input py-1 w-28" />
           </div>
-          <div>
+          {fixture.matchType === "ROTATION_6" ? (
+            <label className="flex items-center gap-1.5 pb-1.5 text-xs text-slate-600">
+              <input type="checkbox" name="force" value="1" /> Schedule anyway if courts look taken
+            </label>
+          ) : <div>
             <label className="label text-xs">Type</label>
             <select name="matchType" defaultValue={fixture.matchType} className="input py-1">
               {MATCH_TYPES.map((m) => <option key={m.key} value={m.key}>{m.short}</option>)}
             </select>
-          </div>
+          </div>}
           <div>
             <label className="label text-xs">Status</label>
             <select name="status" defaultValue={fixture.status} className="input py-1">

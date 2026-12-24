@@ -13,8 +13,8 @@ import { practiceTimeRange, dayOfWeekPlural } from "@/lib/domain/practiceInfo";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: { absolute: "Enroll — PURE Academy Fall 2026" },
-  description: "$495 per player for a twelve-session season on a PURE Academy ELITE TEAM.",
+  title: { absolute: "Enroll — PURE Academy" },
+  description: "Join a PURE Academy team: eight weekly coach-led practices and five home and away ACP matches.",
   alternates: { canonical: "/register" },
 };
 
@@ -151,8 +151,8 @@ export default async function RegisterPage({
           <h1 className="display text-3xl text-brand-900 sm:text-4xl">{showWaitlist ? "Join the PURE Academy waitlist" : "PURE Academy enrollment"}</h1>
           <p className="mt-2 text-slate-600">
             {targetTeam
-              ? `Grab your spot on this team. Complete signup, then pay the $${(49500 / 100).toFixed(0)} season fee and pick your apparel — you'll be on the team as soon as your payment clears.`
-              : <>Tell us about the player. Our team matches you to the right team, coach, and location — then reaches out to confirm and to collect the ${(49500 / 100).toFixed(0)} season fee once you&apos;re placed.</>}
+              ? `Grab your spot on this team. Complete signup, then pay the season fee and pick your apparel — you'll be on the team as soon as your payment clears.`
+              : <>Tell us about the player. Our team matches you to the right team, coach, and location — then sends you a placement offer with pricing and payment options. Nothing is due today.</>}
           </p>
           <p className="mt-2 text-sm text-slate-500">
             Registering a whole family? Choose <strong>&ldquo;Myself and my child(ren)&rdquo;</strong> —

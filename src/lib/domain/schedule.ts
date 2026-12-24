@@ -2,7 +2,7 @@
 // cancellation rules, which differ by session type.
 
 import { WEEKDAYS } from "../enums";
-import { isSeasonDark } from "./seasonCalendar";
+import { PRACTICE_WEEKS, dateInWeek, isRotation, isSeasonDark, practiceWeeks, seasonWeeks, type SeasonDates } from "./seasonCalendar";
 
 export const DAY_INDEX: Record<string, number> = {
   SUN: 0, MON: 1, TUE: 2, WED: 3, THU: 4, FRI: 5, SAT: 6,
@@ -48,6 +48,27 @@ export function generatePracticeDates(
     cursor.setUTCDate(cursor.getUTCDate() + 7);
   }
   return dates;
+}
+
+/**
+ * A team's season practices with the season week each belongs to. Fall seasons
+ * keep the six-week generator. Rotation seasons get one practice in every
+ * practice week of the season's calendar, so the break is skipped and week
+ * numbers match the published ones. A blackout date drops that week's practice —
+ * it is not pushed into the break or past the end of the season.
+ */
+export function plannedPractices(
+  season: SeasonDates & { startDate: Date; matchFormat?: string | null },
+  dayOfWeek: string,
+  blackouts: Date[]
+): { date: Date; week: number }[] {
+  if (!isRotation(season)) {
+    return generatePracticeDates(season.startDate, dayOfWeek, PRACTICE_WEEKS, blackouts).map((date, i) => ({ date, week: i + 1 }));
+  }
+  return practiceWeeks(seasonWeeks(season)).flatMap((w) => {
+    const date = dateInWeek(w, dayOfWeek);
+    return date && w.week != null && !inBlackout(date, blackouts) ? [{ date, week: w.week }] : [];
+  });
 }
 
 export type CancellationOutcome = {

@@ -11,10 +11,8 @@ import { PrintButton } from "@/components/PrintButton";
 import { AddPracticeForm } from "./AddPracticeForm";
 import { PrunePracticesForm } from "./PrunePracticesForm";
 import { ConfirmSubmit } from "@/components/ConfirmSubmit";
-import { generatePracticeDates } from "@/lib/domain/schedule";
-import { weekOfSeason } from "@/lib/domain/practiceInfo";
-
-const PRACTICE_WEEKS = 6;
+import { plannedPractices } from "@/lib/domain/schedule";
+import { isRotation, practiceWeeks, seasonWeeks } from "@/lib/domain/seasonCalendar";
 
 export const dynamic = "force-dynamic";
 
@@ -55,7 +53,7 @@ export default async function SchedulePage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  const { ok, err, view, month, team, n } = await searchParams;
+  const { ok, err, view, month, team, n, msg, clashTeam, season: seasonParam } = await searchParams;
   const ticket = await mintConsoleTicket();
   // Admins manage the whole schedule (generate, clear, add for any team). A coach
   // who isn't an admin can only add practices for the teams they coach.
@@ -70,16 +68,31 @@ export default async function SchedulePage({
   // A coach may only filter to one of their own teams; ignore any other team id.
   const teamFilter = team && team !== "all" && (!myTeamIds || myTeamIds.has(team)) ? team : null;
   const now = new Date();
+  // One season at a time: the live one, or a later one being set up.
+  const seasonSelect = { id: true, name: true, startDate: true, endDate: true, calendar: true, matchFormat: true, active: true } as const;
+  const [liveSeason, upcomingSeasons] = await Promise.all([
+    prisma.season.findFirst({ where: { active: true, program: "PURE_ACADEMY" }, orderBy: { startDate: "desc" }, select: seasonSelect }),
+    prisma.season.findMany({ where: { active: false, isTest: false, program: "PURE_ACADEMY" }, orderBy: { startDate: "asc" }, select: seasonSelect }),
+  ]);
+  const seasonTabs = [...(liveSeason ? [liveSeason] : []), ...upcomingSeasons];
+  const viewSeason = seasonTabs.find((s) => s.id === seasonParam) ?? liveSeason;
+  // Only narrowed when there is a choice, so sessions outside any Academy season
+  // stay visible with the live one.
+  const seasonScope = seasonTabs.length > 1 && viewSeason
+    ? viewSeason.active ? { NOT: { seasonId: { in: upcomingSeasons.map((s) => s.id) } } } : { seasonId: viewSeason.id }
+    : {};
+  const rotation = isRotation(viewSeason);
+  const practiceCount = viewSeason ? (rotation ? practiceWeeks(seasonWeeks(viewSeason)).length : 6) : 6;
   const [sessions, teams, facilities, blackoutRows] = await Promise.all([
     prisma.session.findMany({
-      where: coachTeamIdList ? { teams: { some: { teamId: { in: coachTeamIdList } } } } : undefined,
-      include: { facility: true, teams: { include: { team: true } }, season: { select: { startDate: true } } },
+      where: { ...seasonScope, ...(coachTeamIdList ? { teams: { some: { teamId: { in: coachTeamIdList } } } } : {}) },
+      include: { facility: true, teams: { include: { team: true } }, season: { select: { startDate: true, endDate: true, calendar: true } } },
       orderBy: { date: "asc" },
-      take: 200,
+      take: rotation ? 600 : 200,
     }),
     prisma.team.findMany({
-      where: { origin: "PURE_ACADEMY", isTest: false, ...(coachTeamIdList ? { id: { in: coachTeamIdList } } : {}) },
-      include: { _count: { select: { sessions: true } }, season: { select: { startDate: true } }, facility: { select: { name: true } } },
+      where: { origin: "PURE_ACADEMY", isTest: false, ...seasonScope, ...(coachTeamIdList ? { id: { in: coachTeamIdList } } : {}) },
+      include: { _count: { select: { sessions: true } }, season: { select: { startDate: true, endDate: true, calendar: true, matchFormat: true } }, facility: { select: { name: true } } },
       orderBy: { name: "asc" },
     }),
     prisma.facility.findMany({ where: { archived: false }, orderBy: { name: "asc" }, include: { courtBlocks: true } }),
@@ -96,7 +109,7 @@ export default async function SchedulePage({
     if (!t.dayOfWeek || !t.startTime || !t.season?.startDate) continue;
     if (teamFilter && t.id !== teamFilter) continue;
     const blk = blackoutRows.filter((b) => b.facilityId === null || b.facilityId === t.facilityId).map((b) => b.date);
-    const dates = generatePracticeDates(t.season.startDate, t.dayOfWeek, PRACTICE_WEEKS, blk);
+    const dates = plannedPractices(t.season, t.dayOfWeek, blk).map((p) => p.date);
     for (let i = 0; i < dates.length; i++) {
       plannedCal.push({
         id: `planned-${t.id}-${i}`,
@@ -162,11 +175,15 @@ export default async function SchedulePage({
   const visibleSessions = teamFilter
     ? sessions.filter((s) => s.teams.some((st) => st.teamId === teamFilter))
     : sessions;
+  const seasonQs = viewSeason && !viewSeason.active ? `season=${viewSeason.id}` : "";
+  // Forms come back to the same season.
+  const returnTo = "/console/schedule";
   // Preserve the calendar/list view when switching the team filter.
   const filterHref = (teamId: string | null) => {
     const qs = new URLSearchParams();
     if (isCalendar) qs.set("view", "calendar");
     if (teamId) qs.set("team", teamId);
+    if (viewSeason && !viewSeason.active) qs.set("season", viewSeason.id);
     const s = qs.toString();
     return `/console/schedule${s ? `?${s}` : ""}`;
   };
@@ -174,15 +191,24 @@ export default async function SchedulePage({
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <PageHeader title="Schedule" subtitle="The twelve-session season: six practice weeks, five league weeks, championship week." />
+        <PageHeader title="Schedule" subtitle={rotation ? `${practiceCount} weekly practices, with league matches alongside from week 3. Matches are on the League page.` : "The twelve-session season: six practice weeks, five league weeks, championship week."} />
         <div className="flex items-center gap-2">
           <div className="inline-flex overflow-hidden rounded-lg border border-slate-200 text-sm">
-            <Link href={teamFilter ? `/console/schedule?team=${teamFilter}` : "/console/schedule"} className={`px-3 py-1.5 ${!isCalendar ? "bg-brand-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>List</Link>
-            <Link href={teamFilter ? `/console/schedule?view=calendar&team=${teamFilter}` : "/console/schedule?view=calendar"} className={`px-3 py-1.5 ${isCalendar ? "bg-brand-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>Calendar</Link>
+            <Link href={`/console/schedule?${[teamFilter && `team=${teamFilter}`, seasonQs].filter(Boolean).join("&")}`} className={`px-3 py-1.5 ${!isCalendar ? "bg-brand-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>List</Link>
+            <Link href={`/console/schedule?${["view=calendar", teamFilter && `team=${teamFilter}`, seasonQs].filter(Boolean).join("&")}`} className={`px-3 py-1.5 ${isCalendar ? "bg-brand-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>Calendar</Link>
           </div>
           <PrintButton label="Print" />
         </div>
       </div>
+
+      {seasonTabs.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">Season</span>
+          {seasonTabs.map((t) => (
+            <Link key={t.id} href={t.active ? "/console/schedule" : `/console/schedule?season=${t.id}`} className={`rounded-full px-3 py-1 font-medium ${t.id === viewSeason?.id ? "bg-brand-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>{t.name}</Link>
+          ))}
+        </div>
+      )}
 
       {ok && (
         <div className="rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
@@ -192,7 +218,25 @@ export default async function SchedulePage({
         </div>
       )}
       {err && (
-        <div className="rounded-lg border-l-4 border-rose-400 bg-rose-50 px-4 py-3 text-sm text-rose-800" role="alert">{ERR_LABEL[err] ?? "Something went wrong — please try again, and contact us if it persists."}</div>
+        <div className="rounded-lg border-l-4 border-rose-400 bg-rose-50 px-4 py-3 text-sm text-rose-800" role="alert">
+          {err === "clash" || err === "clashadd" ? (
+            <>
+              <p className="font-medium">Not scheduled — there&apos;s a clash:</p>
+              <p className="mt-0.5">{msg}</p>
+              {err === "clash" && clashTeam && scheduleAdmin && (
+                <form method="POST" action="/api/console/schedule" className="mt-2">
+                  <input type="hidden" name="ticket" value={ticket} />
+                  <input type="hidden" name="op" value="generate" />
+                  <input type="hidden" name="returnTo" value={returnTo} />
+                  <input type="hidden" name="teamId" value={clashTeam} />
+                  <input type="hidden" name="force" value="1" />
+                  <button className="btn-secondary text-sm">Schedule all its practices anyway</button>
+                </form>
+              )}
+              {err === "clashadd" && <p className="mt-1">Pick another time or place, or tick &ldquo;Add even if there&apos;s a court or coach clash&rdquo;.</p>}
+            </>
+          ) : ERR_LABEL[err] ?? "Something went wrong — please try again, and contact us if it persists."}
+        </div>
       )}
 
       {/* What the schedule is and how it fills — shown up top so it's never a
@@ -206,7 +250,7 @@ export default async function SchedulePage({
           </p>
           <ol className="mt-3 space-y-1.5 text-sm text-slate-700">
             <li className="flex gap-2"><span className="font-semibold text-brand-700">1.</span><span>Give each team a <span className="font-medium">day, time, and home facility</span> on the <Link href="/console/teams" className="text-brand-700 underline">Teams</Link> page.{needSetup > 0 && <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">{needSetup} team{needSetup === 1 ? "" : "s"} still need this</span>}</span></li>
-            <li className="flex gap-2"><span className="font-semibold text-brand-700">2.</span><span><span className="font-medium">Generate practices</span> below — one click per team creates its six weekly practices, skipping blackout weeks (Thanksgiving is dark).{ungenerated.length > 0 && <span className="ml-1 rounded bg-emerald-100 px-1.5 py-0.5 text-xs font-medium text-emerald-800">{ungenerated.length} ready now</span>}</span></li>
+            <li className="flex gap-2"><span className="font-semibold text-brand-700">2.</span><span><span className="font-medium">Generate practices</span> below — one click per team creates its {practiceCount} weekly practices, skipping {rotation ? "the break" : "blackout weeks (Thanksgiving is dark)"} and checking that courts and the coach are free.{ungenerated.length > 0 && <span className="ml-1 rounded bg-emerald-100 px-1.5 py-0.5 text-xs font-medium text-emerald-800">{ungenerated.length} ready now</span>}</span></li>
             <li className="flex gap-2"><span className="font-semibold text-brand-700">3.</span><span><span className="font-medium">League matches</span> are created from the <Link href="/console/league" className="text-brand-700 underline">League</Link> page once teams are entered into a league.</span></li>
             <li className="flex gap-2"><span className="font-semibold text-brand-700">4.</span><span>Need a one-off? Use <span className="font-medium">Add practice</span> below to place a single session by hand.</span></li>
           </ol>
@@ -238,7 +282,7 @@ export default async function SchedulePage({
         <div className="card">
           <h2 className="mb-1 font-semibold text-slate-900">Generate practice season</h2>
           <p className="mb-3 text-sm text-slate-500">
-            Six weekly practices from the season start, skipping blackout weeks (Thanksgiving is dark).
+            {practiceCount} weekly practices from the season start, skipping {rotation ? "the break week" : "blackout weeks (Thanksgiving is dark)"}. If two courts or the coach aren&apos;t free, nothing is saved and you&apos;ll see the clash.
           </p>
           <div className="flex flex-wrap gap-2">
             {ungenerated.map((t) => (
@@ -369,7 +413,8 @@ export default async function SchedulePage({
               // stored weekNumber; a one-off added practice has none, so compute the
               // week it falls in from the season start (muted, since it's a label,
               // not part of the generated plan) rather than a bare "—" (F-16).
-              const computedWk = s.weekNumber == null ? weekOfSeason(s.season?.startDate, s.date) : null;
+              const day = s.date.toISOString().slice(0, 10);
+              const computedWk = s.weekNumber == null && s.season ? seasonWeeks(s.season).find((w) => day >= w.startISO && day <= w.endISO)?.week ?? null : null;
               return (
               <tr key={s.id} className="hover:bg-slate-50">
                 <td className="py-2 text-slate-700">{formatSessionDay(s.date, "short")}</td>

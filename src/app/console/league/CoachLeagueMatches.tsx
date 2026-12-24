@@ -1,23 +1,28 @@
 import { prisma } from "@/lib/db";
-import { formatDate } from "@/lib/time";
+import { fixtureWhen } from "@/lib/time";
 import { StatusBadge } from "@/components/StatusBadge";
-import { leagueWeekLabel } from "@/lib/domain/seasonCalendar";
+import { leagueWeekText } from "@/lib/domain/seasonCalendar";
 import { matchTypeConfig, lineLabel, isCountingLine } from "@/lib/domain/matchType";
 import { scoringFormatOf, maxGames, describeScoring } from "@/lib/domain/scoringFormat";
 import { lineTitle } from "@/lib/domain/lineCategory";
+import { ROTATION_TYPE, rotationLineup } from "@/lib/domain/rotation";
+import { matchTeamIdsForPerson } from "@/lib/domain/rotationMatch";
+import { RotationLineupForm } from "@/components/RotationLineupForm";
+import { RotationScoreFields } from "@/components/RotationScoreFields";
 
-type ScoreLine = { lineNumber: number; title: string; isCounting: boolean; games: { gameNumber: number; homeScore: number; awayScore: number }[] };
+type ScoreLine = { lineNumber: number; title: string; isCounting: boolean; homePair?: string | null; awayPair?: string | null; games: { gameNumber: number; homeScore: number; awayScore: number }[] };
 
 // The coach's own view of the League hub: only their teams' matches, with score
 // entry (submitted as a proposal for the other team to accept), and accept /
 // dispute controls when the opponent has entered scores first. All actions post
 // to /api/console/league, which forces the acting team server-side and only
-// allows a coach to touch their own matches.
-export async function CoachLeagueMatches({ personId, ticket }: { personId: string; ticket: string }) {
-  const coach = await prisma.coach.findUnique({ where: { personId }, select: { id: true } });
+// allows a coach to touch their own matches. An outside team's captain gets the
+// same view in the portal (returnTo sends their forms back there).
+export async function CoachLeagueMatches({ personId, ticket, returnTo = "/console/league" }: { personId: string; ticket: string; returnTo?: string }) {
+  const myTeamIds = new Set(await matchTeamIdsForPerson(personId));
   const season = await prisma.season.findFirst({ where: { active: true, program: "ACP" }, select: { id: true, name: true } });
 
-  if (!coach || !season) {
+  if (!myTeamIds.size || !season) {
     return (
       <div className="card">
         <h1 className="text-xl font-bold text-slate-900">My matches</h1>
@@ -26,20 +31,14 @@ export async function CoachLeagueMatches({ personId, ticket }: { personId: strin
     );
   }
 
-  const myTeams = await prisma.team.findMany({
-    where: { OR: [{ coachId: coach.id }, { assistantCoaches: { some: { coachId: coach.id } } }] },
-    select: { id: true, name: true },
-  });
-  const myTeamIds = new Set(myTeams.map((t) => t.id));
-
   const fixtures = await prisma.fixture.findMany({
     where: {
       seasonId: season.id,
       OR: [{ homeTeamId: { in: [...myTeamIds] } }, { awayTeamId: { in: [...myTeamIds] } }],
     },
     include: {
-      homeTeam: { select: { id: true, name: true } },
-      awayTeam: { select: { id: true, name: true } },
+      homeTeam: { select: { id: true, name: true, members: { select: { personId: true, person: { select: { firstName: true, lastName: true } } } } } },
+      awayTeam: { select: { id: true, name: true, members: { select: { personId: true, person: { select: { firstName: true, lastName: true } } } } } },
       facility: { select: { name: true } },
       lines: { include: { games: true }, orderBy: { lineNumber: "asc" } },
     },
@@ -63,7 +62,12 @@ export async function CoachLeagueMatches({ personId, ticket }: { personId: strin
       ) : (
         <div className="space-y-4">
           {fixtures.map((f) => {
-            const myTeamId = [f.homeTeamId, f.awayTeamId].find((id) => id && myTeamIds.has(id)) ?? null;
+            // Usually one team; both when an Academy team's two squads meet.
+            const mine = [f.homeTeamId, f.awayTeamId].filter((id): id is string => !!id && myTeamIds.has(id));
+            const myTeamId = mine[0] ?? null;
+            const rotation = f.matchType === ROTATION_TYPE;
+            const names = new Map([...(f.homeTeam?.members ?? []), ...(f.awayTeam?.members ?? [])].map((m) => [m.personId, `${m.person.firstName} ${m.person.lastName}`]));
+            const pair = (a: string | null, b: string | null) => [a, b].map((x) => (x ? names.get(x) : null)).filter(Boolean).join(" & ") || null;
             const iAmHome = myTeamId === f.homeTeamId;
             const homeName = f.homeTeam?.name ?? "Home";
             const awayName = f.awayTeam?.name ?? "Away";
@@ -73,11 +77,11 @@ export async function CoachLeagueMatches({ personId, ticket }: { personId: strin
             const gameNums = Array.from({ length: maxGames(fmt) }, (_, i) => i + 1);
             const lineNums = Array.from({ length: cfg.lines }, (_, i) => i + 1);
             const scoreLines: ScoreLine[] = f.lines.length
-              ? f.lines.map((l) => ({ lineNumber: l.lineNumber, title: lineTitle(l), isCounting: l.isCounting, games: l.games }))
+              ? f.lines.map((l) => ({ lineNumber: l.lineNumber, title: lineTitle(l), isCounting: l.isCounting, games: l.games, homePair: pair(l.homePlayer1Id, l.homePlayer2Id), awayPair: pair(l.awayPlayer1Id, l.awayPlayer2Id) }))
               : lineNums.map((n) => ({ lineNumber: n, title: lineLabel(n, cfg), isCounting: isCountingLine(n, cfg), games: [] }));
 
-            const proposedByMe = f.scoreStatus === "PROPOSED" && f.scoreProposedById === myTeamId;
-            const proposedByOpp = f.scoreStatus === "PROPOSED" && f.scoreProposedById && f.scoreProposedById !== myTeamId;
+            const proposedByMe = f.scoreStatus === "PROPOSED" && mine.every((id) => id === f.scoreProposedById);
+            const proposedByOpp = f.scoreStatus === "PROPOSED" && !!f.scoreProposedById && mine.some((id) => id !== f.scoreProposedById);
             const finalized = f.status === "COMPLETED" || f.scoreStatus === "ACCEPTED";
             const forfeited = f.status === "FORFEITED";
 
@@ -89,7 +93,7 @@ export async function CoachLeagueMatches({ personId, ticket }: { personId: strin
                       {homeName} <span className="text-slate-400">vs</span> {awayName}
                     </h2>
                     <p className="text-sm text-slate-500">
-                      Wk {leagueWeekLabel(f.weekNumber)} · {formatDate(f.scheduledAt)} · {f.facility?.name ?? "hub TBD"} · {f.courtAllocation ?? "courts TBD"}
+                      {leagueWeekText(f.weekNumber, f.matchType)} · {fixtureWhen(f)} · {f.facility?.name ?? "location TBD"} · {f.courtAllocation ?? "courts TBD"}
                     </p>
                     <p className="mt-0.5 text-xs text-slate-400">{cfg.label} · {describeScoring(fmt)}</p>
                   </div>
@@ -100,6 +104,22 @@ export async function CoachLeagueMatches({ personId, ticket }: { personId: strin
                     {finalized && <span className="badge bg-emerald-100 text-emerald-800">final</span>}
                   </div>
                 </div>
+
+                {rotation && !forfeited && !finalized && f.scoreStatus !== "PROPOSED" && (
+                  <div className="grid gap-3 lg:grid-cols-2">
+                    {mine.map((id) => {
+                      const home = id === f.homeTeamId;
+                      const team = home ? f.homeTeam : f.awayTeam;
+                      return (
+                        <RotationLineupForm
+                          key={id} ticket={ticket} fixtureId={f.id} teamId={id} teamName={team?.name ?? "Your team"} sideLabel={home ? "Home" : "Away"} returnTo={returnTo}
+                          roster={(team?.members ?? []).map((m) => ({ id: m.personId, label: `${m.person.firstName} ${m.person.lastName}` }))}
+                          current={rotationLineup(f.lines, home ? "HOME" : "AWAY")}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
 
                 {forfeited ? (
                   <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-500">This match was recorded as a forfeit. Contact the office with any questions.</p>
@@ -119,7 +139,7 @@ export async function CoachLeagueMatches({ personId, ticket }: { personId: strin
                         <input type="hidden" name="ticket" value={ticket} />
                         <input type="hidden" name="op" value="acceptScores" />
                         <input type="hidden" name="fixtureId" value={f.id} />
-                        <input type="hidden" name="returnTo" value="/console/league" />
+                        <input type="hidden" name="returnTo" value={returnTo} />
                         <button className="btn-primary text-sm">Accept scores</button>
                       </form>
                       <details className="relative">
@@ -128,7 +148,7 @@ export async function CoachLeagueMatches({ personId, ticket }: { personId: strin
                           <input type="hidden" name="ticket" value={ticket} />
                           <input type="hidden" name="op" value="disputeScores" />
                           <input type="hidden" name="fixtureId" value={f.id} />
-                          <input type="hidden" name="returnTo" value="/console/league" />
+                          <input type="hidden" name="returnTo" value={returnTo} />
                           <label className="label text-xs">What&apos;s wrong?</label>
                           <textarea name="scoreNote" rows={2} className="input text-sm" placeholder="e.g. Line 2 game 3 should be 11–9" />
                           <button className="btn-secondary w-full text-sm text-rose-700 ring-rose-200 hover:bg-rose-50">Submit dispute</button>
@@ -145,6 +165,9 @@ export async function CoachLeagueMatches({ personId, ticket }: { personId: strin
                     homeName={homeName}
                     awayName={awayName}
                     disputed={f.scoreStatus === "DISPUTED"}
+                    returnTo={returnTo}
+                    rotation={rotation}
+                    as={mine.length > 1 ? mine.map((id) => ({ id, name: id === f.homeTeamId ? homeName : awayName })) : []}
                   />
                 )}
               </div>
@@ -191,7 +214,7 @@ function ScoreReadout({
 // Coach score-entry sheet — home score first (left). Submits as a proposal; the
 // server forces the acting team, so a coach can only report their own match.
 function CoachScoreForm({
-  fixtureId, ticket, scoreLines, gameNums, homeName, awayName, disputed,
+  fixtureId, ticket, scoreLines, gameNums, homeName, awayName, disputed, returnTo, rotation, as,
 }: {
   fixtureId: string;
   ticket: string;
@@ -200,15 +223,35 @@ function CoachScoreForm({
   homeName: string;
   awayName: string;
   disputed: boolean;
+  returnTo: string;
+  rotation: boolean;
+  /** Both teams, when this person runs both sides and must say which is reporting. */
+  as: { id: string; name: string }[];
 }) {
   return (
     <form method="POST" action="/api/console/league" className="space-y-3">
       <input type="hidden" name="ticket" value={ticket} />
       <input type="hidden" name="op" value="enterScores" />
       <input type="hidden" name="fixtureId" value={fixtureId} />
-      <input type="hidden" name="returnTo" value="/console/league" />
+      <input type="hidden" name="returnTo" value={returnTo} />
       {disputed && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">These scores were disputed — re-enter the correct result and resubmit.</p>}
-      <p className="text-sm text-slate-500">Enter each game — <span className="font-medium text-slate-700">{homeName}</span> (home) score on the left, <span className="font-medium text-slate-700">{awayName}</span> on the right. Leave a game blank if unplayed.</p>
+      {as.length > 1 && (
+        <label className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
+          Reporting for
+          <select name="enteredBy" className="input w-auto py-1">{as.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+          <span className="text-xs text-slate-400">You run both teams, so you&apos;ll confirm as the other one next.</span>
+        </label>
+      )}
+      {rotation ? (
+        <>
+          <p className="text-sm text-slate-500">Six games to 11, win by 2. The other team confirms before the result counts.</p>
+          <RotationScoreFields
+            homeName={homeName}
+            awayName={awayName}
+            initial={scoreLines.map((l) => ({ line: l.lineNumber, home: l.games[0]?.homeScore ?? null, away: l.games[0]?.awayScore ?? null, homePair: l.homePair ?? null, awayPair: l.awayPair ?? null }))}
+          />
+        </>
+      ) : <><p className="text-sm text-slate-500">Enter each game — <span className="font-medium text-slate-700">{homeName}</span> (home) score on the left, <span className="font-medium text-slate-700">{awayName}</span> on the right. Leave a game blank if unplayed.</p>
       <div className="space-y-2">
         {scoreLines.map((l) => (
           <div key={l.lineNumber} className="rounded-lg border border-slate-200 p-3">
@@ -231,7 +274,7 @@ function CoachScoreForm({
             </div>
           </div>
         ))}
-      </div>
+      </div></>}
       <button className="btn-primary text-sm">Submit our scores</button>
     </form>
   );

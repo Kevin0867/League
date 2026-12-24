@@ -28,8 +28,12 @@ async function upsertPerson(fullName: string, email: string | null, dupr: number
   return prisma.person.create({ data: { firstName, lastName, email: e || null, duprRating: dupr } });
 }
 
-async function activeAcpSeasonId(): Promise<string | null> {
-  const s = await prisma.season.findFirst({ where: { program: "ACP", active: true }, select: { id: true } });
+async function entryAcpSeasonId(): Promise<string | null> {
+  // The season under way, or the next one once it has finished — so a Spring team
+  // isn't filed under a Fall season that is still marked live.
+  const s =
+    (await prisma.season.findFirst({ where: { program: "ACP", isTest: false, endDate: { gte: new Date() } }, orderBy: { startDate: "asc" }, select: { id: true } })) ??
+    (await prisma.season.findFirst({ where: { program: "ACP", active: true }, select: { id: true } }));
   return s?.id ?? null;
 }
 
@@ -49,7 +53,7 @@ export async function POST(req: Request) {
     const divisionName = interest.likelyDivisions || "Unspecified";
     const entry = await prisma.acpEntry.create({
       data: {
-        seasonId: await activeAcpSeasonId(),
+        seasonId: await entryAcpSeasonId(),
         clubName: interest.clubName,
         market: interest.market,
         divisionName,
@@ -116,7 +120,7 @@ export async function POST(req: Request) {
     // league. Reuses an existing ACP team for the same club+division+season to
     // avoid duplicates; creates Person + TeamMember rows for the roster.
     case "convertToTeam": {
-      const seasonId = entry.seasonId ?? (await activeAcpSeasonId());
+      const seasonId = entry.seasonId ?? (await entryAcpSeasonId());
       if (!seasonId) return back("?err=noseason");
       const divisionCode = entry.divisionCode ?? deriveDivisionCode(entry.divisionName) ?? null;
 
@@ -126,7 +130,8 @@ export async function POST(req: Request) {
       });
       if (existing) return NextResponse.redirect(new URL(`/console/teams/${existing.id}?ok=exists`, origin), 303);
 
-      const division = await prisma.division.findFirst({ where: { seasonId, name: entry.divisionName }, select: { id: true } });
+      const divisions = await prisma.division.findMany({ where: { seasonId }, select: { id: true, name: true } });
+      const division = divisions.find((d) => d.name === entry.divisionName) ?? divisions.find((d) => divisionCode && deriveDivisionCode(d.name) === divisionCode);
       const players = await prisma.acpEntryPlayer.findMany({ where: { entryId } });
       const contact = await upsertPerson(entry.contactName, entry.contactEmail, null);
 
@@ -136,6 +141,7 @@ export async function POST(req: Request) {
           seasonId,
           origin: "ACP_CLUB",
           clubName: entry.clubName,
+          club: entry.clubName, // otherwise standings would call it "PURE …"
           market: entry.market ?? null,
           divisionCode,
           divisionId: division?.id ?? null,
