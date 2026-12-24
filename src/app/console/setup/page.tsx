@@ -32,6 +32,7 @@ const OK_MESSAGE: Record<string, string> = {
   deleteDivision: "Division removed.",
   addStandardDivisions: "Standard divisions added.",
   setFee: "Season fee updated.",
+  setReturningDiscount: "Returning-player discount updated.",
   setApparel: "Team apparel prices updated.",
 };
 
@@ -99,6 +100,7 @@ export default async function SetupPage({
 
   const activeSeason = seasons.find((s) => s.active && s.program === "PURE_ACADEMY");
   const feeCents = rate?.seasonFeeCents ?? 49500;
+  const returningPct = rate?.returningDiscountPct ?? 0;
   const shirtCents = rate?.shirtPriceCents ?? 2500;
   const tankCents = rate?.tankPriceCents ?? 2500;
 
@@ -202,6 +204,25 @@ export default async function SetupPage({
                 <span className="ml-1 text-xs text-slate-400">applies to new fee requests</span>
               </div>
               <SeasonFeeForm ticket={ticket} currentFeeCents={feeCents} />
+            </div>
+          )}
+
+          {s.active && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-3 ring-1 ring-slate-200">
+              <div className="text-sm">
+                <span className="text-slate-500">Returning-player discount</span>{" "}
+                <span className="font-semibold text-slate-800">{returningPct}% off</span>
+                <span className="ml-1 text-xs text-slate-400">auto-applied to a returning Academy player&apos;s season fee</span>
+              </div>
+              <form method="POST" action="/api/console/setup" className="flex flex-wrap items-end gap-2">
+                <input type="hidden" name="ticket" value={ticket} />
+                <input type="hidden" name="op" value="setReturningDiscount" />
+                <label className="text-xs text-slate-500">
+                  % off
+                  <input type="number" name="returningDiscount" min={0} max={100} step={1} defaultValue={returningPct} className="input ml-2 w-20 py-1" />
+                </label>
+                <button className="btn-secondary text-sm">Save</button>
+              </form>
             </div>
           )}
 

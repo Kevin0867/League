@@ -110,6 +110,7 @@ export async function POST(req: Request) {
       await prisma.rateConfig.create({
         data: {
           seasonFeeCents: Math.round(dollars * 100),
+          returningDiscountPct: latest?.returningDiscountPct ?? 0,
           coachPerSessionCents: latest?.coachPerSessionCents ?? 10000,
           assistantPct: latest?.assistantPct ?? 0.5,
           proCoachPerSessionCents: latest?.proCoachPerSessionCents ?? null,
@@ -127,6 +128,33 @@ export async function POST(req: Request) {
       return back("?ok=setFee");
     }
 
+    // Returning-player discount (percent off the season fee). Carries every other
+    // rate forward. 0 turns it off.
+    case "setReturningDiscount": {
+      const pct = parseInt(String(formData.get("returningDiscount") ?? "").trim(), 10);
+      if (isNaN(pct) || pct < 0 || pct > 100) return back("?err=fields");
+      const latest = await prisma.rateConfig.findFirst({ orderBy: { createdAt: "desc" } });
+      await prisma.rateConfig.create({
+        data: {
+          seasonFeeCents: latest?.seasonFeeCents ?? 49500,
+          returningDiscountPct: pct,
+          coachPerSessionCents: latest?.coachPerSessionCents ?? 10000,
+          assistantPct: latest?.assistantPct ?? 0.5,
+          proCoachPerSessionCents: latest?.proCoachPerSessionCents ?? null,
+          shirtPriceCents: latest?.shirtPriceCents ?? 2500,
+          tankPriceCents: latest?.tankPriceCents ?? 2500,
+          alaCoachSharePct: latest?.alaCoachSharePct ?? 0.5,
+          alaDirectorSharePct: latest?.alaDirectorSharePct ?? 0.1,
+          alaPurePct: latest?.alaPurePct ?? 0.4,
+          alaDirCoachSharePct: latest?.alaDirCoachSharePct ?? 0.6,
+          alaDirDirectorSharePct: latest?.alaDirDirectorSharePct ?? 0.1,
+          alaDirPurePct: latest?.alaDirPurePct ?? 0.3,
+        },
+      });
+      await audit({ actorId: actor.userId, entityType: "RateConfig", entityId: "returningDiscount", action: "rate.setReturningDiscount", summary: `Returning-player discount → ${pct}%` });
+      return back("?ok=setReturningDiscount");
+    }
+
     // Team apparel prices (T-shirt / tank top). Carries every other rate forward.
     case "setApparelPrices": {
       const shirt = parseFloat(String(formData.get("shirtPrice") ?? "").trim());
@@ -136,6 +164,7 @@ export async function POST(req: Request) {
       await prisma.rateConfig.create({
         data: {
           seasonFeeCents: latest?.seasonFeeCents ?? 49500,
+          returningDiscountPct: latest?.returningDiscountPct ?? 0,
           coachPerSessionCents: latest?.coachPerSessionCents ?? 10000,
           assistantPct: latest?.assistantPct ?? 0.5,
           proCoachPerSessionCents: latest?.proCoachPerSessionCents ?? null,
