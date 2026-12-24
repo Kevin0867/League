@@ -14,8 +14,7 @@ import { signWaiverToken } from "@/lib/domain/waiverRenewal";
 import { appUrl } from "@/lib/stripe";
 import { stripe, isStripeConfigured } from "@/lib/stripe";
 import { TEAM_CAP } from "@/lib/enums";
-import { accruePlayerSeasonFee, splitFamilyFee, ensureSeasonFeePayable } from "@/lib/payments/familyFee";
-import { proratedSeasonFee } from "@/lib/payments/proration";
+import { accruePlayerSeasonFee, splitFamilyFee, ensureSeasonFeePayable, seasonFeeQuote } from "@/lib/payments/familyFee";
 import { sendTeamLaunch } from "@/lib/domain/teamLaunch";
 import { feeStateOf } from "@/lib/domain/feeStatus";
 import { syncRefundsForCharge, refundOriginalViaStripe } from "@/lib/payments/refunds";
@@ -735,12 +734,8 @@ export async function POST(req: Request) {
       const covers = Array.isArray(target.coveredPersonIds) ? (target.coveredPersonIds as unknown[]).map(String).filter(Boolean) : [];
       if (covers.length > 1) return back(`/${reg.id}?err=prorateshared`);
 
-      const [rate, season] = await Promise.all([
-        prisma.rateConfig.findFirst({ orderBy: { createdAt: "desc" }, select: { seasonFeeCents: true } }),
-        prisma.season.findUnique({ where: { id: reg.seasonId }, select: { calendar: true } }),
-      ]);
-      const fullCents = rate?.seasonFeeCents ?? 49500;
-      const pro = proratedSeasonFee(fullCents, season?.calendar, new Date());
+      const rate = await prisma.rateConfig.findFirst({ orderBy: { createdAt: "desc" }, select: { seasonFeeCents: true } });
+      const pro = await seasonFeeQuote(personId, reg.seasonId, rate?.seasonFeeCents ?? 49500);
       if (target.amountCents === pro.feeCents) return back(`/${reg.id}?ok=proratedsame&wks=${pro.weeksRemaining}`);
       await prisma.payment.update({ where: { id: target.id }, data: { amountCents: pro.feeCents } });
       await audit({ actorId: actor.userId, entityType: "Payment", entityId: target.id, action: "REQUESTED", summary: `Prorated season fee to ${pro.weeksRemaining}/${pro.totalWeeks} weeks — $${(pro.feeCents / 100).toFixed(2)} for ${person?.firstName ?? ""} ${person?.lastName ?? ""}`.trim() });

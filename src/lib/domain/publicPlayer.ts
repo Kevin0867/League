@@ -14,6 +14,20 @@ export function publicPlayerName(p: PublicPersonName): string {
 }
 
 /**
+ * Shorten any of these people's full names inside free text (a photo caption) to
+ * "Kevin B." — captions are typed by families and coaches, then shown publicly.
+ */
+export function redactFullNames(text: string | null, people: PublicPersonName[]): string | null {
+  if (!text) return text;
+  const esc = (v: string) => v.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return people.reduce((out, p) => {
+    if (!p.firstName.trim() || !p.lastName?.trim()) return out;
+    const re = new RegExp(`(?<!\\p{L})${esc(p.firstName)}\\s+${esc(p.lastName)}(?!\\p{L})`, "giu");
+    return out.replace(re, () => publicPlayerName(p));
+  }, text);
+}
+
+/**
  * A privacy-safe, readable, stable slug for /players/[slug]. Contains the first
  * name and last INITIAL only (never the full surname), plus the opaque person id
  * as the final segment so it round-trips. cuid ids are [a-z0-9] with no dashes,

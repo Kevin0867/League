@@ -1052,7 +1052,7 @@ export async function POST(req: Request) {
           locationAddress,
           practiceWhen,
           payUrl,
-          feeCents,
+          feeCents: res.amountCents,
           waiverUrl,
         });
         const smsBody = `PURE Academy — welcome to ${team.name}! Practices: ${practiceWhen}. Pick your team apparel & pay the season fee here: ${payUrl} Full team details + your waiver are in your email.`;

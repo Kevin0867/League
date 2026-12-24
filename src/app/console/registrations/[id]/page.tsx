@@ -12,7 +12,7 @@ import { CustomPaymentForm } from "@/components/CustomPaymentForm";
 import { ApparelRequestForm } from "@/components/ApparelRequestForm";
 import { ApparelItemEditor } from "@/components/ApparelItemEditor";
 import { feeStateOf } from "@/lib/domain/feeStatus";
-import { proratedSeasonFee } from "@/lib/payments/proration";
+import { seasonFeeQuote } from "@/lib/payments/familyFee";
 
 // Short day + start time for a team, e.g. "Wed 5:00 PM", so staff can pick a
 // team whose schedule works for the player when assigning/moving them.
@@ -163,7 +163,7 @@ export default async function RegistrationDetail({
   // repriced to the weeks remaining. Only meaningful for a single-player REQUESTED
   // invoice that's currently priced above the prorated amount.
   const prorateRate = await prisma.rateConfig.findFirst({ orderBy: { createdAt: "desc" }, select: { seasonFeeCents: true } });
-  const proration = proratedSeasonFee(prorateRate?.seasonFeeCents ?? 49500, reg.season?.calendar ?? null, new Date());
+  const proration = await seasonFeeQuote(reg.personId, reg.seasonId, prorateRate?.seasonFeeCents ?? 49500);
   const outstandingCovers = outstanding && Array.isArray(outstanding.coveredPersonIds) ? (outstanding.coveredPersonIds as unknown[]).length : 1;
   const canProrate = !!outstanding && outstanding.status === "REQUESTED" && outstandingCovers <= 1 && proration.prorated && outstanding.amountCents > proration.feeCents;
 

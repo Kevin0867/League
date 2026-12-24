@@ -2,7 +2,7 @@ import "server-only";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { appUrl } from "@/lib/stripe";
-import { proratedSeasonFee } from "@/lib/payments/proration";
+import { proratedSeasonFee, type ProratedFee } from "@/lib/payments/proration";
 
 // Per-player season fee (§8). Each player gets their OWN season-fee invoice, so
 // every payment maps to exactly one player → one team, giving clean per-team
@@ -21,56 +21,114 @@ export function coveredIds(p: { coveredPersonIds: unknown; partyId: string | nul
 }
 
 /**
- * A "returning" player for the season-fee discount (RateConfig.returningDiscountPct).
- * Someone counts as returning if, in a season created BEFORE the current one, they
- * either (1) registered for a PURE Academy season, or (2) were on an ACP entry
- * roster. ACP rosters aren't linked to Person records, so an ACP participant is
- * matched by email (any of the person's emails) or DUPR id. "Earlier" is by the
- * season's createdAt, so a current/future season never counts; test Academy
- * seasons are excluded.
+ * Did this player PLAY in an earlier season (Academy or ACP)? The basis for the
+ * returning-player discount (RateConfig.returningDiscountPct). Any of:
+ *   1. a roster spot on a team in an earlier season;
+ *   2. an ASSIGNED registration in an earlier season;
+ *   3. a name on an earlier ACP club entry that wasn't withdrawn. Those rows have
+ *      no person id, so match on DUPR id, or on email. An email shared by several
+ *      people (a parent's address on a child's record) also needs the first name
+ *      to match, so a child doesn't inherit a parent's ACP season.
+ * Registering without being placed, waitlisting, or withdrawing doesn't count.
+ * "Earlier" is by season start date.
  */
 export async function isReturningPlayer(personId: string, currentSeasonId: string): Promise<boolean> {
   const [current, person] = await Promise.all([
-    prisma.season.findUnique({ where: { id: currentSeasonId }, select: { createdAt: true } }),
-    prisma.person.findUnique({ where: { id: personId }, select: { email: true, email2: true, email3: true, duprId: true } }),
+    prisma.season.findUnique({ where: { id: currentSeasonId }, select: { startDate: true } }),
+    prisma.person.findUnique({ where: { id: personId }, select: { firstName: true, email: true, email2: true, email3: true, duprId: true } }),
   ]);
-  if (!current) return false;
+  if (!current || !person) return false;
 
-  // (1) A prior PURE Academy season registration.
-  const priorAcademy = await prisma.registration.findFirst({
-    where: {
-      personId,
-      seasonId: { not: currentSeasonId },
-      season: { program: "PURE_ACADEMY", isTest: false, createdAt: { lt: current.createdAt } },
-    },
-    select: { id: true },
-  });
-  if (priorAcademy) return true;
+  const earlier: Prisma.SeasonWhereInput = {
+    id: { not: currentSeasonId },
+    program: { in: ["PURE_ACADEMY", "ACP"] },
+    isTest: false,
+    startDate: { lt: current.startDate },
+  };
+  const [rostered, assigned] = await Promise.all([
+    prisma.teamMember.findFirst({ where: { personId, team: { isTest: false, season: earlier } }, select: { personId: true } }),
+    prisma.registration.findFirst({ where: { personId, status: "ASSIGNED", isCoachRegistration: false, season: earlier }, select: { id: true } }),
+  ]);
+  if (rostered || assigned) return true;
 
-  // (2) A spot on a prior ACP entry roster, matched by email or DUPR id (ACP
-  // roster rows carry no personId). No match keys → not returning via ACP.
-  const emails = [person?.email, person?.email2, person?.email3]
-    .map((e) => e?.trim().toLowerCase())
-    .filter((e): e is string => !!e);
-  const duprId = person?.duprId?.trim() || null;
+  const emails = [person.email, person.email2, person.email3].map((e) => e?.trim()).filter((e): e is string => !!e);
+  const duprId = person.duprId?.trim() || null;
   if (emails.length === 0 && !duprId) return false;
 
-  const priorAcpSeasons = await prisma.season.findMany({
-    where: { program: "ACP", createdAt: { lt: current.createdAt } },
-    select: { id: true },
+  const earlierIds = (await prisma.season.findMany({ where: earlier, select: { id: true } })).map((s) => s.id);
+  const rows = await prisma.acpEntryPlayer.findMany({
+    where: {
+      OR: [
+        ...emails.map((e) => ({ email: { equals: e, mode: "insensitive" as const } })),
+        ...(duprId ? [{ duprId }] : []),
+      ],
+      entry: {
+        status: { not: "WITHDRAWN" },
+        // An entry taken while no ACP season was active has no season — date it
+        // by when it was submitted.
+        OR: [{ seasonId: { in: earlierIds } }, { seasonId: null, createdAt: { lt: current.startDate } }],
+      },
+    },
+    select: { name: true, duprId: true },
   });
-  const acpSeasonIds = priorAcpSeasons.map((s) => s.id);
-  if (acpSeasonIds.length === 0) return false;
+  if (rows.length === 0) return false;
+  if (duprId && rows.some((r) => r.duprId === duprId)) return true;
 
-  const identityOr: Prisma.AcpEntryPlayerWhereInput[] = [
-    ...emails.map((e) => ({ email: { equals: e, mode: "insensitive" as const } })),
-    ...(duprId ? [{ duprId }] : []),
-  ];
-  const priorAcp = await prisma.acpEntryPlayer.findFirst({
-    where: { OR: identityOr, entry: { seasonId: { in: acpSeasonIds } } },
-    select: { id: true },
+  const first = person.firstName.trim().toLowerCase();
+  if (rows.some((r) => r.name.trim().toLowerCase().split(/\s+/)[0] === first.split(/\s+/)[0])) return true;
+  const sharing = await prisma.person.count({
+    where: {
+      id: { not: personId },
+      OR: emails.flatMap((e) => {
+        const eq = { equals: e, mode: "insensitive" as const };
+        return [{ email: eq }, { email2: eq }, { email3: eq }];
+      }),
+    },
   });
-  return !!priorAcp;
+  return sharing === 0;
+}
+
+export type SeasonFeeQuote = ProratedFee & {
+  /** The undiscounted season fee. */
+  fullCents: number;
+  /** Returning-player percent applied to this player (0 = none). */
+  discountPct: number;
+  /** The fee for the whole season after the discount, before proration. */
+  baseCents: number;
+};
+
+/** What a player owes if invoiced on `on`: the returning-player discount, then
+ *  mid-season proration. The one place a standard season fee is priced. */
+export async function seasonFeeQuote(playerId: string, seasonId: string, fullCents: number, on: Date = new Date()): Promise<SeasonFeeQuote> {
+  const [season, rate] = await Promise.all([
+    prisma.season.findUnique({ where: { id: seasonId }, select: { calendar: true, startDate: true, endDate: true } }),
+    prisma.rateConfig.findFirst({ orderBy: { createdAt: "desc" }, select: { returningDiscountPct: true } }),
+  ]);
+  const pct = Math.max(0, Math.min(100, rate?.returningDiscountPct ?? 0));
+  const discountPct = pct > 0 && (await isReturningPlayer(playerId, seasonId)) ? pct : 0;
+  const baseCents = Math.round((fullCents * (100 - discountPct)) / 100);
+  return { ...proratedSeasonFee(baseCents, season, on), fullCents, discountPct, baseCents };
+}
+
+export type FeeExplanation = { fullCents: number; baseCents: number; discountPct: number; prorated: boolean };
+
+/** Why an invoice is below the full season fee, worked out from its ACTUAL amount
+ *  so the pay page never claims a discount that isn't in the price. A custom
+ *  amount that matches neither rule gets no explanation. */
+export async function explainSeasonFee(
+  payment: { category: string | null; seasonId: string | null; amountCents: number; coveredPersonIds: unknown; partyId: string | null },
+  fullCents: number,
+): Promise<FeeExplanation> {
+  const none = { fullCents, baseCents: fullCents, discountPct: 0, prorated: false };
+  const covered = coveredIds(payment);
+  if (payment.category !== "PLAYER_FEE" || !payment.seasonId || covered.length !== 1 || payment.amountCents >= fullCents) return none;
+  const q = await seasonFeeQuote(covered[0], payment.seasonId, fullCents);
+  if (q.discountPct > 0 && payment.amountCents === q.baseCents) return { ...none, baseCents: q.baseCents, discountPct: q.discountPct };
+  const weeks = Array.from({ length: q.totalWeeks - 1 }, (_, i) => i + 1);
+  const isShareOf = (base: number) => weeks.some((w) => Math.round((base * w) / q.totalWeeks) === payment.amountCents);
+  if (q.discountPct > 0 && isShareOf(q.baseCents)) return { ...none, baseCents: q.baseCents, discountPct: q.discountPct, prorated: true };
+  if (isShareOf(fullCents)) return { ...none, prorated: true };
+  return none;
 }
 
 /**
@@ -148,25 +206,15 @@ export async function accruePlayerSeasonFee(opts: {
 }): Promise<AccrualResult> {
   const { playerId, seasonId, seasonName } = opts;
 
-  const [player, season, rate] = await Promise.all([
-    prisma.person.findUnique({ where: { id: playerId }, select: { guardianId: true, firstName: true, lastName: true } }),
-    prisma.season.findUnique({ where: { id: seasonId }, select: { calendar: true } }),
-    prisma.rateConfig.findFirst({ orderBy: { createdAt: "desc" }, select: { returningDiscountPct: true } }),
-  ]);
+  const player = await prisma.person.findUnique({ where: { id: playerId }, select: { guardianId: true, firstName: true, lastName: true } });
   const payerId = player?.guardianId ?? playerId;
   const playerName = player ? `${player.firstName} ${player.lastName}`.trim() : null;
 
-  // Prorate a mid-season join: someone starting after week 1 pays only for the
-  // weeks that remain (full fee ÷ 12 × weeks left). The amount is fixed when the
-  // invoice is created — a later resend reuses it, so the price never drifts. A
-  // custom/discounted fee (prorate=false) is used exactly as given.
-  // Returning-player discount: a player with a prior PURE Academy season gets a
-  // percent off the full season fee before any mid-season proration. Never for
-  // an admin custom/discounted fee (prorate === false) — that amount is exact.
-  const discountPct = opts.prorate === false ? 0 : Math.max(0, Math.min(100, rate?.returningDiscountPct ?? 0));
-  const returning = discountPct > 0 ? await isReturningPlayer(playerId, seasonId) : false;
-  const baseFee = returning ? Math.round((opts.feeCents * (100 - discountPct)) / 100) : opts.feeCents;
-  const feeCents = opts.prorate === false ? opts.feeCents : proratedSeasonFee(baseFee, season?.calendar, new Date()).feeCents;
+  // Standard fee: returning-player discount, then mid-season proration. The amount
+  // is fixed when the invoice is created — a later resend reuses it, so the price
+  // never drifts. A custom fee (prorate=false) is used exactly as given.
+  const quote = opts.prorate === false ? null : await seasonFeeQuote(playerId, seasonId, opts.feeCents);
+  const feeCents = quote ? quote.feeCents : opts.feeCents;
 
   // The player's team in this season (if placed) — named on the invoice.
   const membership = await prisma.teamMember.findFirst({
@@ -190,17 +238,16 @@ export async function accruePlayerSeasonFee(opts: {
     const update: { description?: string; amountCents?: number } = {};
     // Keep the description current (e.g. after a team move) without re-billing.
     if (existing.description !== description) update.description = description;
-    // Self-heal a stale price: an UNPAID single-player invoice still at the FULL
-    // fee, when proration would reduce it, is repriced DOWN to the prorated amount
-    // — the fix for a mid-season joiner whose invoice was created (or reused) at
-    // full price. Never touches a paid fee, a payment plan, a shared family
-    // invoice, or an admin custom fee (prorate=false, or any non-full amount).
+    // Self-heal a stale price: an UNPAID single-player invoice still at the whole
+    // season's price (with or without the returning-player discount) is repriced
+    // DOWN when this player's fee is now lower. Never touches a paid fee, a payment
+    // plan, a shared family invoice, or an admin custom fee.
     const canReprice =
-      opts.prorate !== false &&
+      !!quote &&
       existing.status === "REQUESTED" &&
       !existing.installmentPlan &&
       coveredIds(existing).length <= 1 &&
-      existing.amountCents === baseFee &&
+      (existing.amountCents === quote.fullCents || existing.amountCents === quote.baseCents) &&
       feeCents < existing.amountCents;
     if (canReprice) update.amountCents = feeCents;
     if (Object.keys(update).length) {
