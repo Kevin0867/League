@@ -35,6 +35,7 @@ const OK_MESSAGE: Record<string, string> = {
   addStandardDivisions: "Standard divisions added.",
   setFee: "Season fee updated.",
   setReturningDiscount: "Returning-player discount updated.",
+  uniform: "Saved. Checkout uses this from now on; orders already paid don't change.",
   setApparel: "Team apparel prices updated.",
 };
 
@@ -255,7 +256,7 @@ export default async function SetupPage({
               <div className="text-sm">
                 <span className="text-slate-500">Team apparel</span>{" "}
                 <span className="font-semibold text-slate-800">T-shirt ${(shirtCents / 100).toFixed(0)} · Tank ${(tankCents / 100).toFixed(0)}</span>
-                <span className="ml-1 text-xs text-slate-400">required with each season-fee payment</span>
+                <span className="ml-1 text-xs text-slate-400">{s.uniformIncluded ? "for extra items and separate orders" : "required with each season-fee payment"}</span>
               </div>
               <form method="POST" action="/api/console/setup" className="flex flex-wrap items-end gap-2">
                 <input type="hidden" name="ticket" value={ticket} />
@@ -269,6 +270,23 @@ export default async function SetupPage({
                   <input name="tankPrice" type="number" min={0} step="1" defaultValue={(tankCents / 100).toFixed(0)} className="input w-24 py-1.5 text-sm" />
                 </div>
                 <button className="btn-secondary text-sm">Save prices</button>
+              </form>
+            </div>
+          )}
+
+          {s.program === "PURE_ACADEMY" && (s.active || isRotation(s)) && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-3 ring-1 ring-slate-200">
+              <div className="text-sm">
+                <span className="text-slate-500">Team shirt</span>{" "}
+                <span className="font-semibold text-slate-800">{s.uniformIncluded ? "One included in the season fee" : "Charged on top of the season fee"}</span>
+                <span className="ml-1 text-xs text-slate-400">{s.uniformIncluded ? "extra items are charged at the apparel prices" : "every player adds at least one item at checkout"}</span>
+              </div>
+              <form method="POST" action="/api/console/setup">
+                <input type="hidden" name="ticket" value={ticket} />
+                <input type="hidden" name="op" value="setUniformIncluded" />
+                <input type="hidden" name="seasonId" value={s.id} />
+                <input type="hidden" name="on" value={s.uniformIncluded ? "0" : "1"} />
+                <button className="btn-secondary text-sm">{s.uniformIncluded ? "Charge for it instead" : "Include one in the fee"}</button>
               </form>
             </div>
           )}

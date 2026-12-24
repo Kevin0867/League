@@ -1,3 +1,4 @@
+import { apparelIncludedIn } from "@/lib/payments/apparel";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { can } from "@/lib/rbac";
@@ -101,7 +102,7 @@ export default async function PublicPayPage({
         ) : payment!.category === "APPAREL" ? (
           <ApparelOrderCard payment={payment!} canceled={canceled} err={err} shirtCents={shirtCents} tankCents={tankCents} players={players} testMode={testMode} />
         ) : (
-          <PayCard payment={payment!} plan={plan} canceled={canceled} err={err} shirtCents={shirtCents} tankCents={tankCents} players={players} testMode={testMode} fee={fee!} />
+          <PayCard payment={payment!} plan={plan} canceled={canceled} err={err} shirtCents={shirtCents} tankCents={tankCents} players={players} testMode={testMode} fee={fee!} itemIncluded={await apparelIncludedIn(payment!)} />
         )}
 
         <p className="mt-6 text-center text-xs text-slate-400">
@@ -291,6 +292,7 @@ function PayCard({
   players,
   testMode,
   fee,
+  itemIncluded,
 }: {
   payment: { id: string; amountCents: number; description: string | null; party: { firstName: string } | null };
   plan?: string;
@@ -301,6 +303,7 @@ function PayCard({
   players: { id: string; name: string }[];
   testMode: boolean;
   fee: FeeExplanation;
+  itemIncluded: boolean;
 }) {
   const recommendInstall = plan === "installments";
   const forWho = payment.party?.firstName ? ` for ${payment.party.firstName}` : "";
@@ -364,6 +367,7 @@ function PayCard({
           perInstallmentCents={splitInstallments(payment.amountCents)[1]}
           installmentCount={INSTALLMENT_COUNT}
           players={players}
+          itemIncluded={itemIncluded}
           extraFields={testMode ? { test: "1" } : undefined}
         />
       </div>

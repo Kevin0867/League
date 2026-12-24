@@ -28,7 +28,6 @@ export type AssignmentDetail = {
   // When supplied, the email carries the apparel + season-fee checkout button.
   payUrl?: string | null;
   feeCents?: number | null;
-  apparelCents?: number;
   paymentDueLabel?: string;
   // When supplied, the email carries the participation-waiver link.
   waiverUrl?: string | null;
@@ -50,7 +49,6 @@ export function teamAssignmentEmail(d: AssignmentDetail): {
 } {
   const base = appUrl();
   const dueLabel = d.paymentDueLabel ?? PAYMENT_DUE_LABEL;
-  const apparelCents = d.apparelCents ?? 2500;
 
   const rows = [
     row("Team", d.teamName),
@@ -62,7 +60,7 @@ export function teamAssignmentEmail(d: AssignmentDetail): {
   // Pay section when a checkout link is available; otherwise point to the portal.
   const payBlock = d.payUrl
     ? `<p style="margin:0 0 6px;font-size:16px;font-weight:700;color:#0f172a">Choose Team Apparel &amp; Pay</p>` +
-      `<p style="margin:0 0 12px;font-size:14px;color:#475569">Choose one PURE Academy team T-shirt or tank top (${usd(apparelCents)}), select your size, and pay your ${usd(d.feeCents ?? 49500)} season fee in one checkout.</p>` +
+      `<p style="margin:0 0 12px;font-size:14px;color:#475569">Choose your PURE Academy team T-shirt or tank top, select your size, and pay your ${usd(d.feeCents ?? 49500)} season fee in one checkout. You'll see the full total before you pay.</p>` +
       `<div>${emailButton(d.payUrl, "Choose Team Apparel &amp; Pay", { primary: true })}</div>`
     : `<p style="margin:0 0 12px;font-size:14px;color:#475569">Open your portal to choose team apparel and pay your season fee.</p>` +
       `<div>${emailButton(`${base}/portal`, "Open your portal to pay", { primary: true })}</div>`;
@@ -83,7 +81,7 @@ export function teamAssignmentEmail(d: AssignmentDetail): {
     `<p style="margin:22px 0 0;font-size:13px;color:#64748b">Questions? Contact us at <a href="mailto:${SUPPORT_ADDRESS}" style="color:#4338ca;text-decoration:none">${SUPPORT_ADDRESS}</a>.</p>`;
 
   const payLine = d.payUrl
-    ? [`Choose Team Apparel & Pay — one PURE Academy T-shirt or tank top (${usd(apparelCents)}), select your size, and pay your ${usd(d.feeCents ?? 49500)} season fee in one checkout:`, `   ${d.payUrl}`]
+    ? [`Choose Team Apparel & Pay — pick your team T-shirt or tank top and size, and pay your ${usd(d.feeCents ?? 49500)} season fee in one checkout (you'll see the full total first):`, `   ${d.payUrl}`]
     : [`Open your portal to choose team apparel and pay your season fee:`, `   ${base}/portal`];
 
   const text = [

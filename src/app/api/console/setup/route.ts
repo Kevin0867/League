@@ -72,7 +72,7 @@ export async function POST(req: Request) {
         await prisma.season.updateMany({ where: { program, active: true }, data: { active: false } });
       }
       const season = await prisma.season.create({
-        data: { name, program, startDate, endDate, opensOn, closesOn, active, matchFormat: defaultMatchFormat(startDate) },
+        data: { name, program, startDate, endDate, opensOn, closesOn, active, matchFormat: defaultMatchFormat(startDate), uniformIncluded: program === "PURE_ACADEMY" && defaultMatchFormat(startDate) === "ROTATION" },
       });
       await audit({
         actorId: actor.userId,
@@ -101,7 +101,7 @@ export async function POST(req: Request) {
         const name = `${label} — ${SPRING_2027.name}`;
         const season = await prisma.season.create({
           data: {
-            name, program, startDate, endDate, active: false, matchFormat: "ROTATION",
+            name, program, startDate, endDate, active: false, matchFormat: "ROTATION", uniformIncluded: program === "PURE_ACADEMY",
             calendar: SPRING_2027_WEEKS as unknown as Prisma.InputJsonValue,
             divisions: { create: SPRING_DIVISIONS },
           },
@@ -275,6 +275,17 @@ export async function POST(req: Request) {
       await prisma.season.update({ where: { id }, data: { isTest: !season.isTest } });
       await audit({ actorId: actor.userId, entityType: "Season", entityId: id, action: "season.toggleTest", summary: `${!season.isTest ? "Flagged" : "Unflagged"} ${season.name} as test` });
       return back("?ok=toggleSeasonTest");
+    }
+
+    // Whether this season's fee covers one shirt or tank per player.
+    case "setUniformIncluded": {
+      const id = String(formData.get("seasonId") ?? "");
+      const on = String(formData.get("on") ?? "") === "1";
+      const season = await prisma.season.findUnique({ where: { id } });
+      if (!season) return back("?err=notfound");
+      await prisma.season.update({ where: { id }, data: { uniformIncluded: on } });
+      await audit({ actorId: actor.userId, entityType: "Season", entityId: id, action: "season.uniformIncluded", summary: `${season.name}: season fee ${on ? "now includes" : "no longer includes"} one shirt or tank` });
+      return back("?ok=uniform");
     }
 
     // Flip "all new sign-ups go to the waitlist" on/off for a season, independent

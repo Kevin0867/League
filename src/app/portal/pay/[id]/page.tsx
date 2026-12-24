@@ -1,3 +1,4 @@
+import { apparelIncludedIn } from "@/lib/payments/apparel";
 import Link from "next/link";
 import { requireUser } from "@/lib/rbac";
 import { prisma } from "@/lib/db";
@@ -129,6 +130,7 @@ export default async function PayPage({
               action="/api/portal"
               extraFields={{ ticket, op: "startCheckout" }}
               players={apparelPlayers}
+              itemIncluded={await apparelIncludedIn(payment)}
             />
           </div>
         ) : (

@@ -87,6 +87,27 @@ export function normalizeCart(raw: unknown, allowedPersonIds?: string[]): CartLi
   return out;
 }
 
-export function cartTotalCents(lines: CartLine[], shirtCents: number, tankCents: number): number {
-  return lines.reduce((sum, l) => sum + unitPriceCents(l.garment, shirtCents, tankCents) * l.quantity, 0);
+export type PricedLine<T> = { line: T; unitCents: number; freeQty: number; totalCents: number };
+
+/**
+ * Price a cart, giving each player in `includedFor` their first item free (the
+ * one covered by the season fee). The pay page and the server both use this, so
+ * the total shown is the total charged. An untagged line uses up whichever
+ * player's item is still unclaimed. Pass [] when nothing is included.
+ */
+export function priceCart<T extends { garment: string; quantity: number; personId?: string | null }>(
+  lines: T[], shirtCents: number, tankCents: number, includedFor: string[],
+): PricedLine<T>[] {
+  const left = new Set(includedFor);
+  // Tagged lines claim first, so an untagged one can't take a named player's item.
+  const free = new Map<T, number>();
+  for (const l of [...lines.filter((x) => x.personId), ...lines.filter((x) => !x.personId)]) {
+    const who = l.personId ?? [...left][0];
+    if (who != null && l.quantity > 0 && left.delete(who)) free.set(l, 1);
+  }
+  return lines.map((line) => {
+    const unitCents = unitPriceCents(line.garment, shirtCents, tankCents);
+    const freeQty = free.get(line) ?? 0;
+    return { line, unitCents, freeQty, totalCents: unitCents * (line.quantity - freeQty) };
+  });
 }

@@ -1,6 +1,6 @@
 import "server-only";
 import { prisma } from "@/lib/db";
-import { normalizeCart, unitPriceCents, garmentLabel, sizeLabel, apparelTaxCents, type CartLine } from "@/lib/domain/apparel";
+import { normalizeCart, priceCart, garmentLabel, sizeLabel, apparelTaxCents, type CartLine } from "@/lib/domain/apparel";
 
 /** Current apparel prices (falls back to $25 each if no rate config exists). */
 export async function apparelPrices(): Promise<{ shirtCents: number; tankCents: number }> {
@@ -12,6 +12,13 @@ export async function apparelPrices(): Promise<{ shirtCents: number; tankCents: 
  *  season fee (PLAYER_FEE) and a standalone apparel-only order (APPAREL). */
 export function apparelRequiredFor(category: string): boolean {
   return category === "PLAYER_FEE" || category === "APPAREL";
+}
+
+/** Whether this season-fee invoice covers each player's first shirt or tank. */
+export async function apparelIncludedIn(payment: { category: string; seasonId: string | null }): Promise<boolean> {
+  if (payment.category !== "PLAYER_FEE" || !payment.seasonId) return false;
+  const season = await prisma.season.findUnique({ where: { id: payment.seasonId }, select: { uniformIncluded: true } });
+  return !!season?.uniformIncluded;
 }
 
 /** An apparel-only order — apparel IS the whole charge (no season fee line). */
@@ -38,19 +45,24 @@ export async function saveApparelForPayment(
   opts: { personId?: string | null; allowedPersonIds?: string[] } = {}
 ): Promise<CartLine[]> {
   const lines = normalizeCart(rawCart, opts.allowedPersonIds);
-  const { shirtCents, tankCents } = await apparelPrices();
+  const [{ shirtCents, tankCents }, payment] = await Promise.all([
+    apparelPrices(),
+    prisma.payment.findUnique({ where: { id: paymentId }, select: { category: true, seasonId: true } }),
+  ]);
+  const covered = opts.allowedPersonIds?.length ? opts.allowedPersonIds : opts.personId ? [opts.personId] : [];
+  const priced = priceCart(lines, shirtCents, tankCents, payment && (await apparelIncludedIn(payment)) ? covered : []);
   await prisma.apparelOrderItem.deleteMany({ where: { paymentId } });
   if (lines.length) {
     await prisma.apparelOrderItem.createMany({
-      data: lines.map((l) => ({
-        paymentId,
+      data: priced.flatMap(({ line: l, unitCents, freeQty }) => {
         // Per-line player if tagged, else the payer (single-player invoices).
-        personId: l.personId ?? opts.personId ?? null,
-        garment: l.garment,
-        size: l.size,
-        quantity: l.quantity,
-        unitPriceCents: unitPriceCents(l.garment, shirtCents, tankCents),
-      })),
+        const item = { paymentId, personId: l.personId ?? opts.personId ?? null, garment: l.garment, size: l.size };
+        // An included item is stored at $0, so every total adds up by itself.
+        return [
+          ...(freeQty > 0 ? [{ ...item, quantity: freeQty, unitPriceCents: 0 }] : []),
+          ...(l.quantity > freeQty ? [{ ...item, quantity: l.quantity - freeQty, unitPriceCents: unitCents }] : []),
+        ];
+      }),
     });
   }
   return lines;
@@ -62,7 +74,8 @@ export async function saveApparelForPayment(
  * bills one-time items on the FIRST invoice only, so apparel is charged once.
  */
 export async function apparelLineItems(paymentId: string) {
-  const rows = await prisma.apparelOrderItem.findMany({ where: { paymentId }, orderBy: { createdAt: "asc" } });
+  // Items covered by the season fee are $0 and never go to Stripe as a line.
+  const rows = await prisma.apparelOrderItem.findMany({ where: { paymentId, unitPriceCents: { gt: 0 } }, orderBy: { createdAt: "asc" } });
   const items = rows.map((a) => ({
     quantity: a.quantity,
     price_data: {

@@ -59,7 +59,9 @@ export async function POST(req: Request) {
     const item = await prisma.apparelOrderItem.findUnique({ where: { id }, include: { payment: { select: { status: true } } } });
     if (!item) return back("?err=fields");
     const data: { garment: string; size: string; quantity: number; unitPriceCents?: number } = { garment, size, quantity };
-    if (item.payment.status !== "PAID") {
+    // An item covered by the season fee stays free, and stays a single item.
+    if (item.unitPriceCents === 0) data.quantity = Math.min(quantity, item.quantity);
+    else if (item.payment.status !== "PAID") {
       const rate = await prisma.rateConfig.findFirst({ orderBy: { createdAt: "desc" } });
       data.unitPriceCents = unitPriceCents(garment, rate?.shirtPriceCents ?? 2500, rate?.tankPriceCents ?? 2500);
     }
