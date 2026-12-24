@@ -8,6 +8,7 @@ import { formatCents } from "@/lib/money";
 import { mintConsoleTicket } from "@/lib/auth";
 import { NOTICE_DAYS } from "@/lib/domain/availability";
 import { MessageFrame } from "@/components/MessageFrame";
+import { ROTATION_TYPE } from "@/lib/domain/rotation";
 import { formatTime12, fixtureWhen, formatDate, formatStamp, formatSessionDay, phoenixDateInput } from "@/lib/time";
 import { STAFF_ONLY_TRIGGERS } from "@/lib/messaging";
 import { Notice } from "@/components/Notice";
@@ -162,7 +163,9 @@ export default async function PortalHome({
     ? await prisma.fixture.findMany({
         where: {
           status: { in: ["SCHEDULED", "CONFIRMED", "RESCHEDULED"] },
-          scheduledAt: { gte: new Date(now.getTime() - 6 * 60 * 60 * 1000), lte: horizon },
+          // Match times are stored as Phoenix wall time, so compare whole days: a
+          // match stays listed all through its own day.
+          scheduledAt: { gte: new Date(`${phoenixDateInput(now)}T00:00:00Z`), lte: horizon },
           OR: [{ homeTeamId: { in: teamIds } }, { awayTeamId: { in: teamIds } }],
         },
         include: {
@@ -691,7 +694,9 @@ export default async function PortalHome({
               const person = memberByTeam.get(myTeamId);
               if (!person) return null;
               const current = f.confirmations.find((c) => c.personId === person.id)?.status ?? "UNCONFIRMED";
-              const hoursOut = Math.round((f.scheduledAt.getTime() - now.getTime()) / 3.6e6);
+              // A rotation match has a real start time, in Phoenix (UTC−7).
+              const startsAt = f.scheduledAt.getTime() + (f.matchType === ROTATION_TYPE ? 7 * 3.6e6 : 0);
+              const hoursOut = Math.round((startsAt - now.getTime()) / 3.6e6);
               return (
                 <div key={f.id} className="card">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -703,6 +708,7 @@ export default async function PortalHome({
                         {fixtureWhen(f)} · {f.facility?.name ?? "location to come"} · {person.firstName}
                         {hoursOut <= 48 && hoursOut > 0 && <span className="ml-2 text-amber-600">confirm within {hoursOut}h</span>}
                       </div>
+                      {f.matchType === ROTATION_TYPE && <Link href="/portal/matches" className="mt-1 inline-block text-xs font-medium text-brand-700 hover:underline">Line-up and scores →</Link>}
                     </div>
                     <div className="flex gap-2">
                       {["PLAYING", "NOT_PLAYING"].map((opt) => (

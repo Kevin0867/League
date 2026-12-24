@@ -96,6 +96,7 @@ export const CANCEL_REASON = [
   "HEAT",
   "WEATHER",
   "FACILITY_CLOSURE",
+  "COACH_UNAVAILABLE",
   "SAFETY",
   "OTHER",
 ] as const;
