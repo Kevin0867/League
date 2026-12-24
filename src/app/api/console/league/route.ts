@@ -11,7 +11,7 @@ import { groupTeamsIntoBrackets } from "@/lib/domain/bracketGroups";
 import { deriveDivisionCode } from "@/lib/domain/teamName";
 import { defaultMatchFormat, isRotation, leagueStartDate, leagueWeeks, seasonWeeks, FIRST_LEAGUE_WEEK } from "@/lib/domain/seasonCalendar";
 import { ROTATION_COURTS, ROTATION_MINUTES, ROTATION_SCORING, ROTATION_SLOTS, ROTATION_TYPE, gameScoreError, rotationLabel, rotationLineup } from "@/lib/domain/rotation";
-import { ensureRotationLines, generateRotationFixtures, matchTeamIdsForPerson, syncSquads, writeRotationLineup } from "@/lib/domain/rotationMatch";
+import { ensureRotationLines, generateRotationFixtures, matchTeamIdsForPerson, rebalanceSquads, syncSquads, writeRotationLineup } from "@/lib/domain/rotationMatch";
 import { addMinutesHHMM, isCourtTimeFree } from "@/lib/domain/courtHold";
 import { teamConfirmation, shouldEscalate, minConfirmedPlayers } from "@/lib/domain/availability";
 import { validateLineup, type LineupPair } from "@/lib/domain/lineup";
@@ -296,6 +296,7 @@ export async function POST(req: Request) {
       if (!seasonId) return back("?err=noseason");
       if (!teamId) return back("?err=noteam");
       await prisma.leagueTeam.deleteMany({ where: { seasonId, teamId } });
+      await syncSquads(seasonId, actor.userId, { create: false }); // its players join the other squad
       await audit({ actorId: actor.userId, entityType: "Season", entityId: seasonId, action: "league.removeTeam", summary: `Removed a team from the league` });
       revalidatePath("/console/league");
       return back("?ok=removeLeagueTeam");
@@ -442,12 +443,20 @@ export async function POST(req: Request) {
       const notes = [
         `${r.created} ACP team${r.created === 1 ? "" : "s"} created from ${r.teamsRead} Academy team${r.teamsRead === 1 ? "" : "s"}.`,
         r.added || r.removed ? `${r.added} player${r.added === 1 ? "" : "s"} added and ${r.removed} removed to match the Academy rosters.` : "",
-        r.short.length ? `Fewer than 8 players, so one ACP team instead of two: ${r.short.join(", ")}.` : "",
-        r.tooFew.length ? `Fewer than 4 players, so none yet: ${r.tooFew.join(", ")}.` : "",
+        r.filling.length ? `Still filling: ${r.filling.slice(0, 12).join(", ")}${r.filling.length > 12 ? ` and ${r.filling.length - 12} more` : ""}.` : "",
       ].filter(Boolean).join(" ");
       revalidatePath("/console/league");
       revalidatePath("/console/teams");
       return back(`?ok=syncSquads&msg=${encodeURIComponent(notes)}`);
+    }
+
+    case "rebalanceSquads": {
+      const seasonId = String(formData.get("seasonId") ?? "");
+      if (!seasonId) return back("?err=noseason");
+      const r = await rebalanceSquads(seasonId);
+      await audit({ actorId: actor.userId, entityType: "Season", entityId: seasonId, action: "acp.squad.rebalance", summary: `Evened out A and B for ${r.balanced} Academy team(s)` });
+      revalidatePath("/console/league");
+      return back(`?ok=rebalanceSquads&msg=${encodeURIComponent(`${r.balanced} Academy team${r.balanced === 1 ? "" : "s"} evened out.${r.locked.length ? ` Left alone because a line-up is already in: ${r.locked.join(", ")}.` : ""}`)}`);
     }
 
     // Move one player between an Academy team's A and B squads. Silent: the family

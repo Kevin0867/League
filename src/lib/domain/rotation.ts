@@ -63,14 +63,21 @@ export function rotationPairs(four: (string | null)[]): Map<number, [string | nu
   return new Map(ROTATION_SLOTS.map((s) => [s.line, [four[s.players[0] - 1] ?? null, four[s.players[1] - 1] ?? null]]));
 }
 
-/// Split an Academy roster into 4-player ACP squads, balanced by rating: with 8
-/// or more, players ranked 1,4,5,8 / 2,3,6,7 so the two squads come out level;
-/// with 4–7, everyone is on one squad (extras are subs). Fewer than 4 can't field
-/// a team. Extras past 8 keep alternating.
-export function splitSquads<T extends { rating: number | null }>(players: T[]): T[][] {
-  if (players.length < SQUAD_SIZE) return [];
+/// Players an Academy team is planned for unless it says otherwise.
+export const ACADEMY_TEAM_SIZE = 8;
+
+/// How many 4-player ACP teams an Academy team of this planned size enters: two
+/// for a full team of 8, one for a smaller one. From the plan, not today's roster,
+/// so matches can be booked before anyone has signed up.
+export function squadsForCapacity(capacity: number | null | undefined): 1 | 2 {
+  return (capacity && capacity > 0 ? capacity : ACADEMY_TEAM_SIZE) >= SQUAD_SIZE * 2 ? 2 : 1;
+}
+
+/// Deal a roster into `count` level squads by rating: with two, players ranked
+/// 1,4,5,8 / 2,3,6,7. Works for any roster size, including none.
+export function splitSquads<T extends { rating: number | null }>(players: T[], count: number): T[][] {
   const ranked = [...players].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
-  if (ranked.length < SQUAD_SIZE * 2) return [ranked];
+  if (count < 2) return [ranked];
   const squads: T[][] = [[], []];
   ranked.forEach((p, i) => squads[[0, 1, 1, 0][i % 4]].push(p));
   return squads;

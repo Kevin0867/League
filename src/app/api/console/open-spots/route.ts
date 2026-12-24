@@ -54,9 +54,10 @@ export async function POST(req: Request) {
   // Per-team availability + capacity. Every rendered team submits a hidden
   // teamId; an unchecked box just isn't present, so absence = off.
   const teamIds = fd.getAll("teamId").map(String).filter(Boolean);
+  const all = fd.get("all") === "on"; // "Open every team" — ticks them all
   let changed = 0;
   for (const id of teamIds) {
-    const accepting = fd.get(`signup_${id}`) != null;
+    const accepting = all || fd.get(`signup_${id}`) != null;
     const capRaw = parseInt(String(fd.get(`cap_${id}`) ?? ""), 10);
     const capacity = Number.isFinite(capRaw) && capRaw > 0 ? capRaw : null;
     await prisma.team.update({ where: { id }, data: { acceptingSignups: accepting, capacity } }).catch(() => {});

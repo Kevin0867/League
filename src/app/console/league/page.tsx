@@ -43,6 +43,7 @@ const OK: Record<string, string> = {
   setScoringFormat: "Scoring format updated.",
   generateRotation: "Home-and-away matches created.",
   syncSquads: "ACP teams are up to date.",
+  rebalanceSquads: "A and B teams evened out.",
   moveSquadPlayer: "Player moved.",
 };
 
@@ -225,7 +226,7 @@ export default async function LeaguePage({
           {sp.ok === "generateFixtures" && sp.brackets ? ` ${sp.brackets} bracket${sp.brackets === "1" ? "" : "s"} scheduled.` : ""}
           {sp.ok === "generateFixtures" && sp.skipped ? ` Skipped (needs 2+ teams): ${decodeURIComponent(sp.skipped)}.` : ""}
           {sp.ok === "generateRotation" && sp.n ? ` ${sp.n} scheduled.` : ""}
-          {(sp.ok === "generateRotation" || sp.ok === "syncSquads") && sp.msg ? ` ${sp.msg}` : ""}
+          {["generateRotation", "syncSquads", "rebalanceSquads"].includes(sp.ok ?? "") && sp.msg ? ` ${sp.msg}` : ""}
         </p>
       )}
       {sp.err && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{matchError(sp.err, sp.msg, ERRORS)}</p>}
@@ -262,8 +263,9 @@ export default async function LeaguePage({
             <div className="max-w-xl">
               <h3 className="text-sm font-semibold text-slate-800">Create ACP teams from Academy teams</h3>
               <p className="mt-0.5 text-sm text-slate-600">
-                Splits each team of 8 into two level teams (A and B) by DUPR, and keeps the coach, venue and division. Run it again after roster changes:
-                it adds and removes players to match, without moving anyone already placed. Open a team below to move players between A and B.
+                Gives each Academy team two 4-player teams, A and B, with the same coach, venue and division. Do this before anyone signs up: you can
+                book the matches now, and players are added to A and B as they join (within 15 minutes, or when you press Update).
+                Once rosters are in, even them out by DUPR, or open a team below to move one player.
               </p>
             </div>
             <form method="POST" action="/api/console/league">
@@ -272,6 +274,15 @@ export default async function LeaguePage({
               <input type="hidden" name="seasonId" value={season.id} />
               <button className="btn-primary text-sm">{rosterTeams.length ? "Update ACP teams" : "Create ACP teams"}</button>
             </form>
+            {siblingOf.size > 0 && (
+              <ConfirmSubmit
+                action="/api/console/league"
+                fields={{ ticket, op: "rebalanceSquads", seasonId: season.id }}
+                label="Even out A and B by DUPR"
+                confirm="Deal every Academy team's players into level A and B teams again? Players you moved by hand may change team. Teams with a line-up already in are left alone."
+                className="btn-secondary text-sm"
+              />
+            )}
           </div>
         )}
 
@@ -315,7 +326,7 @@ export default async function LeaguePage({
                   action="/api/console/league"
                   fields={{ ticket, op: "removeLeagueTeam", seasonId: season.id, teamId: t.id }}
                   label="Remove"
-                  confirm={`Remove ${t.name} from the league? Existing matches stay on the record — clear & regenerate to rebuild the round-robin without it.`}
+                  confirm={`Remove ${t.name} from the league? ${siblingOf.get(t.id) ? `Its players move to ${siblingOf.get(t.id)}. ` : ""}Existing matches stay on the record — clear & regenerate to rebuild the round-robin without it.`}
                   className="btn-ghost text-xs text-rose-600"
                 />
               </li>
