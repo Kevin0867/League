@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { actorFromForm } from "@/lib/auth";
 import { can } from "@/lib/rbac";
 import { audit } from "@/lib/audit";
+import { appUrl } from "@/lib/stripe";
 import { dispatchMessage } from "@/lib/messaging";
 import { roundRobin, leagueWeekDates, LEAGUE_WEEKS } from "@/lib/domain/fixtures";
 import { groupTeamsIntoBrackets } from "@/lib/domain/bracketGroups";
@@ -87,8 +88,12 @@ export async function POST(req: Request) {
     if (shown && !shown.active) viewing = `&season=${sid}`;
   }
   const schedulingAdmin = can(actor.roles, "manageScheduling");
+  // Match notices from a player or coach go out as the office: a message sent in
+  // someone's name carries their email address as the reply-to.
+  const noticeSender = schedulingAdmin ? actor.userId : null;
 
-  // A coach — or an outside team's captain — may submit their OWN team's line-up
+  // A coach, an outside team's captain or (in a rotation season) any player on the
+  // team or a player's parent may submit their OWN team's line-up
   // and scores (as a proposal), and accept or dispute the OPPONENT'S proposal —
   // nothing else. Everything else stays behind the scheduling-admin gate.
   const COACH_OPS = new Set(["enterScores", "acceptScores", "disputeScores", "setRotationLineup"]);
@@ -775,11 +780,11 @@ export async function POST(req: Request) {
         // Ask the opposing team to accept or dispute the entered scores.
         if (opponentId) {
           await dispatchMessage({
-            senderId: actor.userId, seasonId: fixture.seasonId,
+            senderId: noticeSender, seasonId: fixture.seasonId,
             audienceType: "TEAM", audienceRef: opponentId,
             channels: ["IN_APP", "EMAIL"], triggerType: "MATCH_NOTICE",
             subject: "Scores submitted — please review",
-            body: `${proposingName ?? "The other team"} submitted scores for your match on ${formatDate(fixture.scheduledAt)}. Please review and accept, or flag a dispute.`,
+            body: `${proposingName ?? "The other team"} submitted scores for your match on ${formatDate(fixture.scheduledAt)}. Please review and accept, or flag a dispute.${fixture.matchType === ROTATION_TYPE ? ` Open Matches in your portal: ${appUrl()}/portal/matches` : ""}`,
           });
         }
         await audit({ actorId: actor.userId, entityType: "Fixture", entityId: fixtureId, action: "SCORE_PROPOSED", summary: `Scores proposed by ${proposingName ?? "a team"} — awaiting acceptance` });
@@ -826,7 +831,7 @@ export async function POST(req: Request) {
       // Confirm to both teams that the result is final.
       for (const teamId of [fixture.homeTeamId, fixture.awayTeamId].filter(Boolean) as string[]) {
         await dispatchMessage({
-          senderId: actor.userId, seasonId: fixture.seasonId,
+          senderId: noticeSender, seasonId: fixture.seasonId,
           audienceType: "TEAM", audienceRef: teamId,
           channels: ["IN_APP"], triggerType: "MATCH_NOTICE",
           subject: "Match result confirmed",
@@ -855,7 +860,7 @@ export async function POST(req: Request) {
       // Notify the proposing team + admins that the scores are contested.
       if (fixture.scoreProposedById) {
         await dispatchMessage({
-          senderId: actor.userId, seasonId: fixture.seasonId,
+          senderId: noticeSender, seasonId: fixture.seasonId,
           audienceType: "TEAM", audienceRef: fixture.scoreProposedById,
           channels: ["IN_APP", "EMAIL"], triggerType: "MATCH_NOTICE",
           subject: "Scores disputed",
@@ -864,7 +869,7 @@ export async function POST(req: Request) {
       }
       const admins = await prisma.user.findMany({ where: { role: { in: ["ADMIN", "DIRECTOR", "COO"] }, personId: { not: null } }, select: { personId: true } });
       for (const a of admins) {
-        if (a.personId) await dispatchMessage({ senderId: actor.userId, seasonId: fixture.seasonId, audienceType: "SINGLE_PERSON", audienceRef: a.personId, channels: ["IN_APP"], triggerType: "MATCH_NOTICE", subject: "Score dispute to resolve", body: `A score dispute needs an official result for the match on ${formatDate(fixture.scheduledAt)}.` });
+        if (a.personId) await dispatchMessage({ senderId: noticeSender, seasonId: fixture.seasonId, audienceType: "SINGLE_PERSON", audienceRef: a.personId, channels: ["IN_APP"], triggerType: "MATCH_NOTICE", subject: "Score dispute to resolve", body: `A score dispute needs an official result for the match on ${formatDate(fixture.scheduledAt)}.` });
       }
       await audit({ actorId: actor.userId, entityType: "Fixture", entityId: fixtureId, action: "SCORE_DISPUTED", summary: `Proposed scores disputed${note ? `: ${note}` : ""}` });
       revalidatePath(`/console/league/${fixtureId}`);

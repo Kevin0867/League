@@ -6,6 +6,8 @@ import { matchTypeConfig, lineLabel, isCountingLine } from "@/lib/domain/matchTy
 import { scoringFormatOf, maxGames, describeScoring } from "@/lib/domain/scoringFormat";
 import { lineTitle } from "@/lib/domain/lineCategory";
 import { ROTATION_TYPE, rotationLineup } from "@/lib/domain/rotation";
+import { publicPlayerName } from "@/lib/domain/publicPlayer";
+import { phoenixTodayInput } from "@/lib/time";
 import { matchTeamIdsForPerson } from "@/lib/domain/rotationMatch";
 import { RotationLineupForm } from "@/components/RotationLineupForm";
 import { RotationScoreFields } from "@/components/RotationScoreFields";
@@ -16,9 +18,11 @@ type ScoreLine = { lineNumber: number; title: string; isCounting: boolean; homeP
 // entry (submitted as a proposal for the other team to accept), and accept /
 // dispute controls when the opponent has entered scores first. All actions post
 // to /api/console/league, which forces the acting team server-side and only
-// allows a coach to touch their own matches. An outside team's captain gets the
-// same view in the portal (returnTo sends their forms back there).
+// allows a coach to touch their own matches. Players, parents and outside teams'
+// captains get the same view in the portal (returnTo sends their forms back there).
 export async function CoachLeagueMatches({ personId, ticket, returnTo = "/console/league" }: { personId: string; ticket: string; returnTo?: string }) {
+  const portal = returnTo.startsWith("/portal");
+  const today = phoenixTodayInput();
   const myTeamIds = new Set(await matchTeamIdsForPerson(personId));
   const season = await prisma.season.findFirst({ where: { active: true, program: "ACP" }, select: { id: true, name: true } });
 
@@ -41,6 +45,7 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
       awayTeam: { select: { id: true, name: true, members: { select: { personId: true, person: { select: { firstName: true, lastName: true } } } } } },
       facility: { select: { name: true } },
       lines: { include: { games: true }, orderBy: { lineNumber: "asc" } },
+      confirmations: { select: { personId: true, status: true } },
     },
     orderBy: [{ scheduledAt: "asc" }],
     take: 100,
@@ -52,6 +57,20 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
         <h1 className="text-2xl font-bold text-slate-900">My matches</h1>
         <p className="text-slate-500">{season.name} — enter your scores, and accept or dispute what the other team enters.</p>
       </div>
+
+      {portal && fixtures.some((f) => f.matchType === ROTATION_TYPE) && (
+        <details className="card" open={!fixtures.some((f) => f.status === "COMPLETED")}>
+          <summary className="cursor-pointer font-semibold text-slate-900">How to run your match</summary>
+          <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-sm text-slate-600">
+            <li>Before the match, one player from each team picks four players and numbers them 1 to 4.</li>
+            <li>Partners change every round. Once both line-ups are in, each game below shows who plays whom, on which court.</li>
+            <li>Play three rounds on two courts: six games to 11, win by 2, side-out scoring.</li>
+            <li>One player from either team enters all six scores.</li>
+            <li>Someone on the other team accepts them, or disputes them if something is wrong. The result counts once it&apos;s accepted.</li>
+          </ol>
+          <p className="mt-3 text-sm text-slate-500">Short a player, or the other team didn&apos;t show? Contact the office at <a href="mailto:team@purepickleball.com" className="text-brand-700 underline">team@purepickleball.com</a>.</p>
+        </details>
+      )}
 
       {fixtures.length === 0 ? (
         <div className="card">
@@ -67,6 +86,10 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
             const myTeamId = mine[0] ?? null;
             const rotation = f.matchType === ROTATION_TYPE;
             const names = new Map([...(f.homeTeam?.members ?? []), ...(f.awayTeam?.members ?? [])].map((m) => [m.personId, `${m.person.firstName} ${m.person.lastName}`]));
+            // Families see the other team as first name and last initial only.
+            if (portal) for (const t of [f.homeTeam, f.awayTeam]) if (t && !myTeamIds.has(t.id)) for (const m of t.members) names.set(m.personId, publicPlayerName(m.person));
+            const avail = new Map(f.confirmations.map((c) => [c.personId, c.status]));
+            const upcoming = f.scheduledAt.toISOString().slice(0, 10) > today;
             const pair = (a: string | null, b: string | null) => [a, b].map((x) => (x ? names.get(x) : null)).filter(Boolean).join(" & ") || null;
             const iAmHome = myTeamId === f.homeTeamId;
             const homeName = f.homeTeam?.name ?? "Home";
@@ -113,7 +136,7 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
                       return (
                         <RotationLineupForm
                           key={id} ticket={ticket} fixtureId={f.id} teamId={id} teamName={team?.name ?? "Your team"} sideLabel={home ? "Home" : "Away"} returnTo={returnTo}
-                          roster={(team?.members ?? []).map((m) => ({ id: m.personId, label: `${m.person.firstName} ${m.person.lastName}` }))}
+                          roster={(team?.members ?? []).map((m) => ({ id: m.personId, label: `${m.person.firstName} ${m.person.lastName}${avail.get(m.personId) === "NOT_PLAYING" ? " (not playing)" : avail.get(m.personId) === "PLAYING" ? " (playing)" : ""}` }))}
                           current={rotationLineup(f.lines, home ? "HOME" : "AWAY")}
                         />
                       );
@@ -157,6 +180,7 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
                     </div>
                   </div>
                 ) : (
+                  <ScoreEntry collapsed={rotation && upcoming && f.scoreStatus !== "DISPUTED"}>
                   <CoachScoreForm
                     fixtureId={f.id}
                     ticket={ticket}
@@ -169,6 +193,7 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
                     rotation={rotation}
                     as={mine.length > 1 ? mine.map((id) => ({ id, name: id === f.homeTeamId ? homeName : awayName })) : []}
                   />
+                  </ScoreEntry>
                 )}
               </div>
             );
@@ -176,6 +201,17 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
         </div>
       )}
     </div>
+  );
+}
+
+// Score entry stays folded away until match day, so the page shows line-ups first.
+function ScoreEntry({ collapsed, children }: { collapsed: boolean; children: React.ReactNode }) {
+  if (!collapsed) return <>{children}</>;
+  return (
+    <details>
+      <summary className="cursor-pointer text-sm font-medium text-brand-700">Games and scores</summary>
+      <div className="mt-3">{children}</div>
+    </details>
   );
 }
 

@@ -15,12 +15,23 @@ import {
 // the 8-player Academy teams, scheduling their home-and-away matches, and keeping
 // each match's six lines in step with the submitted line-ups.
 
-/** Teams this person runs on match night: the ones they coach, and any outside
- *  team they are the contact (captain) for. */
+/** Teams this person can run matches for: the ones they coach, any outside team
+ *  they are the contact (captain) for, and — in a rotation season, where players
+ *  run their own matches — every ACP team they or a child of theirs plays on. */
 export async function matchTeamIdsForPerson(personId: string | null | undefined): Promise<string[]> {
   if (!personId) return [];
   const teams = await prisma.team.findMany({
-    where: { OR: [{ teamContactId: personId }, { coach: { personId } }, { assistantCoaches: { some: { coach: { personId } } } }] },
+    where: {
+      OR: [
+        { teamContactId: personId },
+        { coach: { personId } },
+        { assistantCoaches: { some: { coach: { personId } } } },
+        {
+          season: { program: "ACP", matchFormat: "ROTATION" },
+          members: { some: { OR: [{ personId }, { person: { guardianId: personId } }] } },
+        },
+      ],
+    },
     select: { id: true },
   });
   return teams.map((t) => t.id);

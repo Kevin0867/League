@@ -4,7 +4,7 @@ export const MATCH_OK: Record<string, string> = {
   setRotationLineup: "Line-up saved.",
   proposeScores: "Scores submitted for the other team to accept.",
   acceptScores: "Scores accepted — result is final.",
-  disputeScores: "Scores disputed — enter the official result to resolve.",
+  disputeScores: "Scores disputed. The office will confirm the official result.",
 };
 
 export const MATCH_ERRORS: Record<string, string> = {
