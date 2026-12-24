@@ -1,4 +1,5 @@
 import "server-only";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { appUrl } from "@/lib/stripe";
 import { proratedSeasonFee } from "@/lib/payments/proration";
@@ -20,16 +21,23 @@ export function coveredIds(p: { coveredPersonIds: unknown; partyId: string | nul
 }
 
 /**
- * A "returning" player has a registration in an EARLIER PURE Academy season than
- * the one given — e.g. a Fall player enrolling for Spring. This is the basis for
- * the returning-player season-fee discount (RateConfig.returningDiscountPct).
- * Earlier is by the season's createdAt, so a future season never counts; test
+ * A "returning" player for the season-fee discount (RateConfig.returningDiscountPct).
+ * Someone counts as returning if, in a season created BEFORE the current one, they
+ * either (1) registered for a PURE Academy season, or (2) were on an ACP entry
+ * roster. ACP rosters aren't linked to Person records, so an ACP participant is
+ * matched by email (any of the person's emails) or DUPR id. "Earlier" is by the
+ * season's createdAt, so a current/future season never counts; test Academy
  * seasons are excluded.
  */
 export async function isReturningPlayer(personId: string, currentSeasonId: string): Promise<boolean> {
-  const current = await prisma.season.findUnique({ where: { id: currentSeasonId }, select: { createdAt: true } });
+  const [current, person] = await Promise.all([
+    prisma.season.findUnique({ where: { id: currentSeasonId }, select: { createdAt: true } }),
+    prisma.person.findUnique({ where: { id: personId }, select: { email: true, email2: true, email3: true, duprId: true } }),
+  ]);
   if (!current) return false;
-  const prior = await prisma.registration.findFirst({
+
+  // (1) A prior PURE Academy season registration.
+  const priorAcademy = await prisma.registration.findFirst({
     where: {
       personId,
       seasonId: { not: currentSeasonId },
@@ -37,7 +45,32 @@ export async function isReturningPlayer(personId: string, currentSeasonId: strin
     },
     select: { id: true },
   });
-  return !!prior;
+  if (priorAcademy) return true;
+
+  // (2) A spot on a prior ACP entry roster, matched by email or DUPR id (ACP
+  // roster rows carry no personId). No match keys → not returning via ACP.
+  const emails = [person?.email, person?.email2, person?.email3]
+    .map((e) => e?.trim().toLowerCase())
+    .filter((e): e is string => !!e);
+  const duprId = person?.duprId?.trim() || null;
+  if (emails.length === 0 && !duprId) return false;
+
+  const priorAcpSeasons = await prisma.season.findMany({
+    where: { program: "ACP", createdAt: { lt: current.createdAt } },
+    select: { id: true },
+  });
+  const acpSeasonIds = priorAcpSeasons.map((s) => s.id);
+  if (acpSeasonIds.length === 0) return false;
+
+  const identityOr: Prisma.AcpEntryPlayerWhereInput[] = [
+    ...emails.map((e) => ({ email: { equals: e, mode: "insensitive" as const } })),
+    ...(duprId ? [{ duprId }] : []),
+  ];
+  const priorAcp = await prisma.acpEntryPlayer.findFirst({
+    where: { OR: identityOr, entry: { seasonId: { in: acpSeasonIds } } },
+    select: { id: true },
+  });
+  return !!priorAcp;
 }
 
 /**
