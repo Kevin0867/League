@@ -190,13 +190,13 @@ export function receiptEmailHtml(r: Receipt): string {
       <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px 16px">
         <p style="margin:0 0 6px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:#94a3b8">Team apparel</p>
         <table style="width:100%;border-collapse:collapse;font-size:14px">${r.apparel
-          .map((a) => `<tr><td style="padding:3px 0;color:#0f172a">${a.label}</td><td style="padding:3px 0;color:#64748b;text-align:right">${formatCents(a.amountCents)}</td></tr>`)
+          .map((a) => `<tr><td style="padding:3px 0;color:#0f172a">${a.label}</td><td style="padding:3px 0;color:#64748b;text-align:right">${a.amountCents === 0 ? "Included" : formatCents(a.amountCents)}</td></tr>`)
           .join("")}</table>
       </div>
     </td></tr>`
       : ""}
     <tr><td style="padding:14px 22px">${money}</td></tr>
-    ${r.apparel.length
+    ${r.apparelTotalCents > 0
       ? `<tr><td style="padding:0 22px 8px"><p style="margin:0;font-size:13px;color:#475569">Team apparel (${formatCents(r.apparelTotalCents)}) is charged with today&rsquo;s payment. <strong>Grand total: ${formatCents(r.amountCents + r.apparelTotalCents)}</strong>.</p></td></tr>`
       : ""}
     <tr><td style="padding:8px 22px 26px">
@@ -220,7 +220,7 @@ export function receiptEmailText(r: Receipt): string {
     `${r.seasonName}`,
     ...r.items.map((it) => `  - ${it.division} (${it.program})`),
     ``,
-    ...(r.apparel.length ? ["Team apparel:", ...r.apparel.map((a) => `  - ${a.label} — ${formatCents(a.amountCents)}`), ""] : []),
+    ...(r.apparel.length ? ["Team apparel:", ...r.apparel.map((a) => `  - ${a.label} — ${a.amountCents === 0 ? "included" : formatCents(a.amountCents)}`), ""] : []),
     r.plan === "UPFRONT"
       ? `Paid in full: ${formatCents(r.amountCents)}`
       : `Total: ${formatCents(r.amountCents)} in 3 payments — the first today, then 30 and 60 days later (charged automatically):\n` +

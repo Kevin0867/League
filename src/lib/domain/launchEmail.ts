@@ -34,11 +34,9 @@ export function teamLaunchEmail(opts: {
   practiceWhen: string;
   payUrl: string;
   feeCents: number;
-  apparelCents?: number;
   paymentDueLabel?: string;
   waiverUrl: string | null;
 }): { subject: string; text: string; html: string } {
-  const apparelCents = opts.apparelCents ?? 2500;
   const dueLabel = opts.paymentDueLabel ?? PAYMENT_DUE_LABEL;
 
   const detailRow = (label: string, value: string) =>
@@ -56,7 +54,7 @@ export function teamLaunchEmail(opts: {
     `</table></div>` +
     // Choose apparel + pay
     `<p style="margin:0 0 6px;font-size:16px;font-weight:700;color:#0f172a">Choose Team Apparel &amp; Pay</p>` +
-    `<p style="margin:0 0 12px;font-size:14px;color:#475569">Choose one PURE Academy team T-shirt or tank top (${usd(apparelCents)}), select your size, and pay your ${usd(opts.feeCents)} season fee in one checkout.</p>` +
+    `<p style="margin:0 0 12px;font-size:14px;color:#475569">Choose your PURE Academy team T-shirt or tank top, select your size, and pay your ${usd(opts.feeCents)} season fee in one checkout. You'll see the full total before you pay.</p>` +
     `<div>${emailButton(opts.payUrl, "Choose Team Apparel &amp; Pay", { primary: true })}</div>` +
     // Participation waiver — always included so anyone who hasn't signed is caught.
     (opts.waiverUrl
@@ -74,7 +72,7 @@ export function teamLaunchEmail(opts: {
     `Location: ${opts.locationName}${opts.locationAddress ? ` — ${opts.locationAddress}` : ""}`,
     `Practice: ${opts.practiceWhen}`,
     ``,
-    `Choose Team Apparel & Pay — one PURE Academy T-shirt or tank top (${usd(apparelCents)}), select your size, and pay your ${usd(opts.feeCents)} season fee in one checkout:`,
+    `Choose Team Apparel & Pay — pick your team T-shirt or tank top and size, and pay your ${usd(opts.feeCents)} season fee in one checkout (you'll see the full total first):`,
     `   ${opts.payUrl}`,
     ...(opts.waiverUrl
       ? [``, `Participation waiver — if you haven't completed yours yet, sign it here (required before the first practice):`, `   ${opts.waiverUrl}`]

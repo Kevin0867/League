@@ -19,8 +19,8 @@ export const metadata: Metadata = {
 export default async function OpenSpotsPage({ searchParams }: { searchParams: Promise<{ subok?: string; suberr?: string; wlok?: string; wlerr?: string }> }) {
   const sp = await searchParams;
   const season =
-    (await prisma.season.findFirst({ where: { active: true, program: "PURE_ACADEMY" }, select: { id: true, calendar: true, startDate: true, endDate: true } })) ??
-    (await prisma.season.findFirst({ where: { active: true }, select: { id: true, calendar: true, startDate: true, endDate: true } }));
+    (await prisma.season.findFirst({ where: { active: true, program: "PURE_ACADEMY" }, select: { id: true, calendar: true, startDate: true, endDate: true, uniformIncluded: true } })) ??
+    (await prisma.season.findFirst({ where: { active: true }, select: { id: true, calendar: true, startDate: true, endDate: true, uniformIncluded: true } }));
 
   const [teams, subs, copy, rate] = await Promise.all([
     season ? listOpenSpotTeams(season.id) : Promise.resolve([]),
@@ -157,7 +157,7 @@ export default async function OpenSpotsPage({ searchParams }: { searchParams: Pr
                 ))}
               </div>
             )}
-            <p className="mt-4 text-xs text-slate-500">Signing up covers the waiver, apparel, and the (prorated) season fee in one flow. You&apos;re placed on the team as soon as your payment clears.</p>
+            <p className="mt-4 text-xs text-slate-500">Signing up covers the waiver, your team shirt{season?.uniformIncluded ? " (one is included in the fee)" : ""}, and the season fee in one flow. You&apos;re placed on the team as soon as your payment clears.</p>
           </section>
 
           {/* ── Column 2: Subs needed ─────────────────────────────────────── */}

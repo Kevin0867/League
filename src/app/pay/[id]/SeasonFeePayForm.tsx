@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { formatCents } from "@/lib/money";
 import {
-  unitPriceCents,
+  priceCart,
   garmentLabel,
   sizeLabel,
   apparelTaxCents,
@@ -66,6 +66,7 @@ export function SeasonFeePayForm({
   extraFields,
   players = [],
   apparelOnly = false,
+  itemIncluded = false,
 }: {
   paymentId: string;
   seasonFeeCents: number;
@@ -80,6 +81,8 @@ export function SeasonFeePayForm({
   /** Apparel-only order (no season fee): hide the fee line + installments and
    *  make the apparel the whole charge. */
   apparelOnly?: boolean;
+  /** The season fee covers each player's first item. */
+  itemIncluded?: boolean;
 }) {
   const [lines, setLines] = useState<Line[]>([]);
   // Which plan the buyer picked — drives the card highlight so tapping either
@@ -91,8 +94,9 @@ export function SeasonFeePayForm({
     ? players.map((p) => ({ id: p.id, name: p.name }))
     : [{ id: null, name: null }];
 
-  const priceOf = (g: Garment) => unitPriceCents(g, shirtCents, tankCents);
-  const apparelCents = lines.reduce((s, l) => s + priceOf(l.garment) * l.quantity, 0);
+  // Same pricing the server uses at checkout.
+  const priced = new Map(priceCart(lines, shirtCents, tankCents, itemIncluded ? sections.map((s) => s.id ?? "solo") : []).map((p) => [p.line, p]));
+  const apparelCents = [...priced.values()].reduce((s, p) => s + p.totalCents, 0);
   // 8% sales tax on apparel only (never the season fee).
   const taxCents = apparelTaxCents(apparelCents);
   const totalCents = (apparelOnly ? 0 : seasonFeeCents) + apparelCents + taxCents;
@@ -124,7 +128,7 @@ export function SeasonFeePayForm({
     : null;
 
   const feeHeading = apparelOnly ? "Order team apparel" : "Team apparel";
-  const feeBadge = apparelOnly ? "Your order" : "Required";
+  const feeBadge = apparelOnly ? "Your order" : itemIncluded ? "1 included" : "Required";
 
   return (
     <div className="space-y-5">
@@ -134,9 +138,9 @@ export function SeasonFeePayForm({
           <span className="rounded-full bg-brand-100 px-2 py-0.5 text-xs font-semibold text-brand-800">{feeBadge}</span>
         </div>
         <p className="mt-1 text-sm text-slate-600">
-          {apparelOnly ? "Pick a style and size, then tap " : "Every player needs team gear. Pick a style and size, then tap "}
+          {apparelOnly ? "Pick a style and size, then tap " : itemIncluded ? "One team T-shirt or tank top per player is included in the season fee. Pick a style and size, then tap " : "Every player needs team gear. Pick a style and size, then tap "}
           <span className="font-semibold text-emerald-700">Add to Cart</span>
-          {sections.length > 1 ? " for each player" : ""}. Want more than one? Add another item — a second shirt, a different size, or a tank top.
+          {sections.length > 1 ? " for each player" : ""}. Want more than one? Add another item — a second shirt, a different size, or a tank top{itemIncluded ? ` — from ${formatCents(Math.min(shirtCents, tankCents))} plus tax` : ""}.
         </p>
 
         <SizeGuide />
@@ -150,6 +154,8 @@ export function SeasonFeePayForm({
               shirtCents={shirtCents}
               tankCents={tankCents}
               lines={linesFor(s.id)}
+              included={itemIncluded}
+              costOf={(l) => priced.get(l)}
               onAdd={(g, size, qty) => addLine(s.id, g, size, qty)}
               onRemove={removeLine}
             />
@@ -167,7 +173,7 @@ export function SeasonFeePayForm({
         )}
         <div className={`${apparelOnly ? "" : "mt-1 "}flex items-center justify-between`}>
           <dt className="text-slate-500">Team apparel</dt>
-          <dd className="text-slate-700">{formatCents(apparelCents)}</dd>
+          <dd className="text-slate-700">{itemIncluded && apparelCents === 0 ? "Included" : formatCents(apparelCents)}</dd>
         </div>
         {taxCents > 0 && (
           <div className="mt-1 flex items-center justify-between">
@@ -208,7 +214,7 @@ export function SeasonFeePayForm({
             >
               {plan === "full" && <span className="absolute right-3 top-3 text-brand-600" aria-hidden="true">✓</span>}
               <span className="block font-semibold text-slate-900">Pay in full — {formatCents(totalCents)}</span>
-              <span className="block text-xs text-slate-500">One secure payment now (season fee + apparel{taxCents > 0 ? " + tax" : ""}).</span>
+              <span className="block text-xs text-slate-500">One secure payment now ({itemIncluded && apparelCents === 0 ? "season fee, team gear included" : `season fee + apparel${taxCents > 0 ? " + tax" : ""}`}).</span>
             </button>
 
             <button
@@ -224,8 +230,7 @@ export function SeasonFeePayForm({
                 Pay in {installmentCount} — {formatCents(perInstallmentCents + apparelCents + taxCents)} today, then 2 more
               </span>
               <span className="block text-xs text-slate-500">
-                The season fee splits into {installmentCount} equal payments 30 days apart; apparel{taxCents > 0 ? " and tax are" : " is"} included in
-                today&apos;s first payment.
+                The season fee splits into {installmentCount} equal payments 30 days apart{itemIncluded && apparelCents === 0 ? "" : `; apparel${taxCents > 0 ? " and tax are" : " is"} added to today's first payment`}.
               </span>
             </button>
 
@@ -256,6 +261,8 @@ function PlayerApparel({
   shirtCents,
   tankCents,
   lines,
+  included,
+  costOf,
   onAdd,
   onRemove,
 }: {
@@ -264,6 +271,8 @@ function PlayerApparel({
   shirtCents: number;
   tankCents: number;
   lines: Line[];
+  included: boolean;
+  costOf: (l: Line) => { totalCents: number; freeQty: number } | undefined;
   onAdd: (g: Garment, size: SizeKey, qty: number) => void;
   onRemove: (l: Line) => void;
 }) {
@@ -289,7 +298,7 @@ function PlayerApparel({
       }`}
     >
       <GarmentIcon garment={g} />
-      <span>{label} <span className="text-xs font-normal text-slate-400">{formatCents(priceOf(g))}</span></span>
+      <span>{label} <span className="text-xs font-normal text-slate-400">{included && !done ? "included" : formatCents(priceOf(g))}</span></span>
     </button>
   );
 
@@ -328,7 +337,11 @@ function PlayerApparel({
               <li key={i} className="flex items-center justify-between gap-3 px-3 py-1.5 text-sm">
                 <span className="font-medium text-emerald-900">✓ {l.quantity} × {garmentLabel(l.garment)} · {sizeLabel(l.size)}</span>
                 <span className="flex items-center gap-3">
-                  <span className="text-emerald-700">{formatCents(priceOf(l.garment) * l.quantity)}</span>
+                  <span className="text-emerald-700">{(() => {
+                    const c = costOf(l);
+                    if (!c) return null;
+                    return c.freeQty === 0 ? formatCents(c.totalCents) : c.totalCents === 0 ? "Included" : `1 included + ${formatCents(c.totalCents)}`;
+                  })()}</span>
                   <button type="button" onClick={() => onRemove(l)} className="text-xs text-slate-400 hover:text-rose-600">Remove</button>
                 </span>
               </li>

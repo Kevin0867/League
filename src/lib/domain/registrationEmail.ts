@@ -115,7 +115,7 @@ export async function sendOpenSpotSignupConfirmation(o: {
   feeCents?: number | null;
 }) {
   const paid = !!o.payUrl;
-  const feeNote = o.feeCents ? ` ($${(o.feeCents / 100).toFixed(0)} season fee, plus your apparel)` : "";
+  const feeNote = o.feeCents ? ` ($${(o.feeCents / 100).toFixed(0)} season fee)` : "";
   const contentHtml =
     `<div style="border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px">` +
     `<table style="width:100%;border-collapse:collapse"><tr>` +
