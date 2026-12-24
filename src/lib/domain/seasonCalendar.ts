@@ -41,6 +41,23 @@ export const SEASON_WEEKS: WeekPlan[] = [
   { week: 12, startISO: "2026-12-07", endISO: "2026-12-13", focus: "ACP Championships — division events Mon Dec 7 to Fri Dec 11; Sat Dec 12 and Sun Dec 13 held in reserve", milestone: "Championship • Final evaluation • Winter invitations", kind: "championship" },
 ];
 
+/// Spring 2027, as published at purepickleball.com/academy and /acp: eight active
+/// weeks with a break Mar 8–14. Every active week has a practice; ACP matches run
+/// alongside in weeks 3–7 and championships in week 8. `kind` holds one value per
+/// week, so it marks the week's ACP activity where there is one. Used to price
+/// mid-season joins; the schedule generators don't read it yet.
+export const SPRING_2027_WEEKS: WeekPlan[] = [
+  { week: 1, startISO: "2027-02-01", endISO: "2027-02-07", focus: "Practice", kind: "practice" },
+  { week: 2, startISO: "2027-02-08", endISO: "2027-02-14", focus: "Practice", kind: "practice" },
+  { week: 3, startISO: "2027-02-15", endISO: "2027-02-21", focus: "Practice + ACP match 1", kind: "league" },
+  { week: 4, startISO: "2027-02-22", endISO: "2027-02-28", focus: "Practice + ACP match 2", kind: "league" },
+  { week: 5, startISO: "2027-03-01", endISO: "2027-03-07", focus: "Practice + ACP match 3", kind: "league" },
+  { week: null, startISO: "2027-03-08", endISO: "2027-03-14", focus: "Spring break — no practices or matches", kind: "break" },
+  { week: 6, startISO: "2027-03-15", endISO: "2027-03-21", focus: "Practice + ACP match 4", kind: "league" },
+  { week: 7, startISO: "2027-03-22", endISO: "2027-03-28", focus: "Practice + ACP match 5", kind: "league" },
+  { week: 8, startISO: "2027-03-29", endISO: "2027-04-04", focus: "Practice + ACP championships (qualifying teams)", kind: "championship" },
+];
+
 /// Season structure: practice weeks 1–6, then ACP league weeks 7–11 (§2.6).
 export const PRACTICE_WEEKS = 6;
 export const FIRST_LEAGUE_WEEK = PRACTICE_WEEKS + 1; // 7
