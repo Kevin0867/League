@@ -254,7 +254,7 @@ export function CoachProfileForm({
 
           <div className="space-y-4">
             {([
-              ["season", "Regular season", "per team / season", "e.g. 60"],
+              ["season", "Regular season", "for 12 sessions: 1200 = $100 each", "e.g. 60"],
               ["lesson", "Private / semi-private lessons", "per lesson or hour", "e.g. 70"],
               ["clinic", "Clinics", "per participant or session", "e.g. 50"],
             ] as const).map(([key, label, rateHint, pctHint]) => (
