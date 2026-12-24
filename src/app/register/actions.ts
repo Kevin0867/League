@@ -47,6 +47,10 @@ function matchDivisionId(
 
   const skillBand = skill ? skill.replace("+", "") : "";
   const bySkill = () => (skillBand ? find((n) => n.includes(skillBand)) : null);
+  // Spring 2027's top band is "4.5+", so a 5.0+ player belongs there rather than
+  // in whichever division of that gender happens to sort first.
+  const topBand = (women: boolean) =>
+    parseFloat(skillBand) > 4.5 ? find((n) => n.includes("women") === women && n.includes("4.5+")) : null;
 
   // Youth levels match by school level only (never fall through to an adult band).
   if (t.includes("high school")) return find((n) => n.includes("high school") || /\bhs\b/.test(n));
@@ -57,12 +61,14 @@ function matchDivisionId(
   if (t.includes("women"))
     return (
       find((n) => n.includes("women") && (!skillBand || n.includes(skillBand))) ||
+      topBand(true) ||
       find((n) => n.includes("women")) ||
       bySkill()
     );
   if (t.includes("men"))
     return (
       find((n) => /\bmen('s)?\b/.test(n) && !n.includes("women") && (!skillBand || n.includes(skillBand))) ||
+      topBand(false) ||
       find((n) => /\bmen('s)?\b/.test(n) && !n.includes("women")) ||
       bySkill()
     );

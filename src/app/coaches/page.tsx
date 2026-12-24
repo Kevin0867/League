@@ -33,7 +33,7 @@ const HERO_EYEBROW = "Director & Head Coach";
 const HERO_NAME = "Stephanie Newton";
 const HERO_BIO =
   "Professional player — Phoenix Firebirds, Major League Pickleball Champions Series, 40+ Prime Division. " +
-  "Competing through the Fall 2026 season. RPO Level 1 and Level 2 certified. 2025 APPL State and National Champion. " +
+  "RPO Level 1 and Level 2 certified. 2025 APPL State and National Champion. " +
   "20+ years of youth coaching. Director, Arizona High School Pickleball. Director, Arizona Club Pickleball.";
 const HERO_MARKETS = "Mesa · Youth and adults, beginner through professional.";
 

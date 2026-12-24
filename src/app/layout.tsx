@@ -11,7 +11,7 @@ export const metadata: Metadata = {
     template: "%s · PURE Academy",
   },
   description:
-    "Team-based pickleball training for all ages and levels. Fall 2026 season now enrolling — twelve sessions, September 14 to December 13.",
+    "Team-based pickleball training for all ages and levels. Spring 2027 season: February 1 – April 4, eight active weeks.",
   alternates: { canonical: "/" },
   openGraph: {
     siteName: "PURE Academy",

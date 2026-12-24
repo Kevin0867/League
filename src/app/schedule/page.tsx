@@ -4,9 +4,9 @@ import { SiteFooter } from "@/components/SiteFooter";
 import { prisma } from "@/lib/db";
 import Link from "next/link";
 import { StatusBadge } from "@/components/StatusBadge";
-import { formatDate } from "@/lib/time";
+import { fixtureWhen } from "@/lib/time";
 import { teamDisplayName, teamSlug } from "@/lib/domain/teamName";
-import { leagueWeekLabel } from "@/lib/domain/seasonCalendar";
+import { leagueWeekText } from "@/lib/domain/seasonCalendar";
 import { publicVenueLabel } from "@/lib/domain/venue";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +19,8 @@ export const metadata: Metadata = {
 
 export default async function PublicSchedulePage() {
   const fixtures = await prisma.fixture.findMany({
-    where: { status: { in: ["SCHEDULED", "CONFIRMED", "RESCHEDULED"] } },
+    // The live season only — one being set up stays private until it's activated.
+    where: { status: { in: ["SCHEDULED", "CONFIRMED", "RESCHEDULED"] }, season: { active: true, isTest: false } },
     include: { homeTeam: { include: { division: true } }, awayTeam: true, facility: true },
     orderBy: [{ weekNumber: "asc" }, { scheduledAt: "asc" }],
   });
@@ -40,7 +41,7 @@ export default async function PublicSchedulePage() {
         <div className="mt-8 space-y-8">
           {[...byWeek.entries()].map(([week, fs]) => (
             <section key={week}>
-              <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-400">Week {leagueWeekLabel(week)}</h2>
+              <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-400">{leagueWeekText(week, fs[0].matchType)}</h2>
               <div className="space-y-2">
                 {fs.map((f) => (
                   <div key={f.id} className="card flex items-center justify-between">
@@ -49,7 +50,7 @@ export default async function PublicSchedulePage() {
                         <TeamRef team={f.homeTeam} /> <span className="text-slate-400">vs</span> <TeamRef team={f.awayTeam} />
                       </div>
                       <div className="text-xs text-slate-400">
-                        {formatDate(f.scheduledAt)} · {publicVenueLabel(f.facility, f.homeTeam?.market) ?? "hub TBD"}
+                        {fixtureWhen(f)} · {publicVenueLabel(f.facility, f.homeTeam?.market) ?? "location to come"}
                         {f.homeTeam?.division ? ` · ${f.homeTeam.division.name}` : ""}
                       </div>
                     </div>

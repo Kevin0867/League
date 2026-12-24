@@ -74,6 +74,7 @@ const OK_MSG: Record<string, string> = {
 };
 
 const ERR_MSG: Record<string, string> = {
+  squad: "This 4-player ACP team is drawn from an Academy team, so fees, launch emails and waitlists stay on that team. Change its players on the League page.",
   noplayers: "This team has no players on the roster yet.",
   dupr: "Enter a DUPR rating between 2.0 and 8.0, or leave it blank.",
   duprauth: "Only an admin or this team's coach can set a player's DUPR rating.",
@@ -119,7 +120,7 @@ export default async function TeamDetailPage({
   const admin = isAdmin(viewer ? (viewer.roles ?? [viewer.role]) : []);
   // Refunds move real money — ADMIN only (matches the team-refund route's gate).
   const canRefund = !!viewer && can(viewer.roles ?? [viewer.role], "runPayouts");
-  const { ok, err, imgok, imgerr, n, failed, failedNames, via, who, reqsim, reqfail, reset, resetVia, tp, nomsg, acct, why, moved, rfplan, rfreason, rfdone, rfdid, rfcents, rfskip, rffail, rferr } = await searchParams;
+  const { ok, err, imgok, imgerr, n, failed, failedNames, via, who, reqsim, reqfail, reset, resetVia, tp, nomsg, acct, why, moved, rfplan, rfreason, rfdone, rfdid, rfcents, rfskip, rffail, rferr, msg: clashMsg } = await searchParams;
   const whyMsg = why;
   const VIA_LABEL: Record<string, string> = { email: "email", text: "text", both: "email and text" };
   const ticket = await mintConsoleTicket();
@@ -337,8 +338,13 @@ export default async function TeamDetailPage({
             {team.color && <span className="text-sm font-medium text-slate-400">{team.color}</span>}
           </h1>
           <p className="text-sm text-slate-500">
-            {team.origin === "ACP_CLUB" ? team.clubName ?? "Outside club" : "PURE Academy"} · {team.season.name}
+            {team.origin === "ACP_CLUB" ? team.clubName ?? "Outside club" : team.origin === "ACP_SQUAD" ? "4-player ACP team" : "PURE Academy"} · {team.season.name}
           </p>
+          {team.origin === "ACP_SQUAD" && (
+            <p className="mt-1 text-sm text-slate-600">
+              Drawn from <Link href={`/console/teams/${team.parentTeamId}`} className="text-brand-700 underline">its Academy team</Link>, where fees, practices and launch emails live. Move players between A and B on the <Link href={`/console/league?season=${team.seasonId}`} className="text-brand-700 underline">League page</Link>.
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-2">
           {team.isTest && <span className="badge bg-amber-100 text-amber-800">Test</span>}
@@ -399,7 +405,19 @@ export default async function TeamDetailPage({
       )}
       {(() => { const r = RESET_STATUS(reset, resetVia); return r ? <div className={`rounded-lg px-4 py-2 text-sm ${r.tone === "ok" ? "bg-emerald-50 text-emerald-800" : "bg-rose-50 text-rose-800"}`}>{r.text}</div> : null; })()}
       {err && (
-        <div className="rounded-lg bg-rose-50 px-4 py-2 text-sm text-rose-800">{ERR_MSG[err] ?? "Something went wrong."}</div>
+        <div className="rounded-lg bg-rose-50 px-4 py-2 text-sm text-rose-800">
+          {err === "clash" || err === "clashadd" ? <>Not scheduled — there&apos;s a clash: {clashMsg}</> : ERR_MSG[err] ?? "Something went wrong."}
+          {err === "clash" && (
+            <form method="POST" action="/api/console/schedule" className="mt-2">
+              <input type="hidden" name="ticket" value={ticket} />
+              <input type="hidden" name="op" value="generate" />
+              <input type="hidden" name="returnTo" value={`/console/teams/${team.id}`} />
+              <input type="hidden" name="teamId" value={team.id} />
+              <input type="hidden" name="force" value="1" />
+              <button className="btn-secondary text-sm">Schedule all its practices anyway</button>
+            </form>
+          )}
+        </div>
       )}
       {imgerr && (
         <div className="rounded-lg bg-rose-50 px-4 py-2 text-sm text-rose-800">{imgerr === "auth" ? "Not authorized to change this team's photo." : imgerr}</div>
@@ -727,7 +745,7 @@ export default async function TeamDetailPage({
         {canGenerate && (
           <div className="mt-3 rounded-lg border border-brand-200 bg-brand-50/50 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm text-slate-700">No practices yet. Generate the season&apos;s six weekly practices from this team&apos;s day &amp; time.</p>
+              <p className="text-sm text-slate-700">No practices yet. Generate the season&apos;s weekly practices from this team&apos;s day &amp; time.</p>
               <ConfirmSubmit
                 action="/api/console/schedule"
                 fields={{ ticket, op: "generate", teamId: team.id, returnTo: `/console/teams/${team.id}` }}

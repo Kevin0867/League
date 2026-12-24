@@ -17,7 +17,6 @@ import { leagueChampionshipCoachSessions, teamPracticeCoachSessions } from "@/li
 // per-session base is the coach's own rate (season pay ÷ 12) when set, else the
 // configured default — the same figure a coach sees on their dashboard.
 
-const SESSIONS_PER_SEASON = 12;
 
 export type EarnedSession = {
   sessionId: string;
@@ -62,8 +61,8 @@ export async function coachEarnings(opts?: { coachId?: string; now?: Date }): Pr
   const defaultPerSession = rate?.coachPerSessionCents ?? COACH_PER_SESSION_CENTS;
   const assistantPct = rate?.assistantPct ?? 0.5;
   const proPerSession = rate?.proCoachPerSessionCents ?? null;
-  const baseFor = (seasonPayCents: number | null) =>
-    seasonPayCents && seasonPayCents > 0 ? Math.round(seasonPayCents / SESSIONS_PER_SEASON) : defaultPerSession;
+  const baseFor = (seasonPayCents: number | null, sessionsPerSeason: number) =>
+    seasonPayCents && seasonPayCents > 0 ? Math.round(seasonPayCents / sessionsPerSeason) : defaultPerSession;
 
   // Names for every coach (needed to resolve "covering for" even when scoped to
   // one coach — the covered PRIMARY may be a different coach).
@@ -81,7 +80,7 @@ export async function coachEarnings(opts?: { coachId?: string; now?: Date }): Pr
   for (const s of practiceSlots) {
     if (opts?.coachId && s.coachId !== opts.coachId) continue;
     if (!(s.paidIfCancelled || isSessionComplete({ date: s.date, endTime: s.endTime, status: s.status }, now))) continue;
-    const base = baseFor(coaches.find((c) => c.id === s.coachId)?.seasonPayCents ?? null);
+    const base = baseFor(coaches.find((c) => c.id === s.coachId)?.seasonPayCents ?? null, s.sessionsPerSeason);
     const es: EarnedSession = {
       sessionId: s.sessionId,
       date: s.date,
@@ -113,7 +112,6 @@ export async function coachEarnings(opts?: { coachId?: string; now?: Date }): Pr
 
   const result: CoachEarnings[] = [];
   for (const c of coaches) {
-    const base = baseFor(c.seasonPayCents);
     const league: EarnedSession[] = (leagueDeliveredByCoach.get(c.id) ?? []).map((ls) => ({
       sessionId: `lc-${c.id}-${ls.day}-${ls.role}-${ls.teamName}`,
       date: ls.date,
@@ -122,7 +120,7 @@ export async function coachEarnings(opts?: { coachId?: string; now?: Date }): Pr
       teamName: ls.teamName,
       role: ls.role,
       coveringForName: null,
-      payCents: coachSessionPayCents(ls.role, base, assistantPct, proPerSession),
+      payCents: coachSessionPayCents(ls.role, baseFor(c.seasonPayCents, ls.sessionsPerSeason), assistantPct, proPerSession),
     }));
     const sessions = [...(byCoach.get(c.id) ?? []), ...league].sort((a, b) => b.date.getTime() - a.date.getTime());
     const sessionPayCents = sessions.reduce((s, e) => s + e.payCents, 0);

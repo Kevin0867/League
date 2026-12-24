@@ -29,6 +29,8 @@ export function teamMissingFields(team: TeamLike): string[] {
   if (!team.market) missing.push("market");
   if (team.origin === "PURE_ACADEMY" && !team.coachId) missing.push("coach");
   if (!team.facilityId) missing.push("facility");
+  // A 4-player ACP team has no practice of its own.
+  if (team.origin === "ACP_SQUAD") return missing;
   if (!team.dayOfWeek) missing.push("day");
   if (!team.startTime) missing.push("time");
   return missing;

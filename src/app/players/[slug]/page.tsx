@@ -51,7 +51,7 @@ export default async function PlayerProfilePage({ params }: { params: Promise<{ 
         {/* Quick facts */}
         <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Fact label="Doubles line">
-            {p.currentLine ? `#${p.currentLine}` : <span className="text-sm font-medium text-slate-400">Line assigned in Week 7</span>}
+            {p.currentLine ? `#${p.currentLine}` : <span className="text-sm font-medium text-slate-400">Not assigned yet</span>}
           </Fact>
           <Fact label="Lines played">{p.linesPlayed}</Fact>
           <Fact label="Record">{p.linesWon}–{p.linesLost}</Fact>
@@ -71,7 +71,7 @@ export default async function PlayerProfilePage({ params }: { params: Promise<{ 
           <p className="mt-0.5 text-sm text-slate-500">Every line played this season, with partner and opponents.</p>
           {p.matches.length === 0 ? (
             <p className="mt-4 rounded-2xl border border-dashed border-slate-300 p-8 text-center text-slate-500">
-              No lines played yet — league play begins in Week 7.
+              No matches played yet.
             </p>
           ) : (
             <div className="mt-4 space-y-3">
@@ -79,7 +79,7 @@ export default async function PlayerProfilePage({ params }: { params: Promise<{ 
                 <div key={`${m.fixtureId}-${m.lineNumber}`} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-sm">
-                      <span className="badge bg-slate-100 text-slate-600">Line {m.lineNumber}{m.isExhibition ? " · exhibition" : ""}</span>
+                      <span className="badge bg-slate-100 text-slate-600">{m.lineLabel ?? `Line ${m.lineNumber}`}{m.isExhibition ? " · exhibition" : ""}</span>
                       <span className="text-slate-400">{formatDate(m.date)}</span>
                     </div>
                     <ResultBadge result={m.result} exhibition={m.isExhibition} />

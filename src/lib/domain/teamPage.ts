@@ -2,6 +2,8 @@
 // by its derived slug, then gathers the club-facing view: roster, coach,
 // weekly practice, league record, and fixtures. The slug is derived from the
 // identity parts, so we match against teamSlug() rather than store a slug.
+import { ROTATION_TYPE } from "@/lib/domain/rotation";
+import { isRotation } from "@/lib/domain/seasonCalendar";
 import { prisma } from "@/lib/db";
 import { teamDisplayName, teamSlug } from "@/lib/domain/teamName";
 import { publicVenueLabel } from "@/lib/domain/venue";
@@ -25,6 +27,7 @@ export type LineupLine = {
 export type TeamFixtureView = {
   id: string;
   weekNumber: number;
+  matchType: string;
   scheduledAt: Date;
   status: string;
   isHome: boolean;
@@ -57,6 +60,10 @@ export type TeamPageData = {
   combinedDupr: number | null; // sum of adult ratings
   avgDupr: number | null;
   record: LeagueStandingRow | null;
+  /** The season uses the four-player rotation format. */
+  rotation: boolean;
+  /** For an Academy team: its published four-player ACP teams. */
+  squads: { name: string; slug: string }[];
   upcoming: TeamFixtureView[];
   recent: TeamFixtureView[];
 };
@@ -67,6 +74,9 @@ export async function resolveTeamBySlug(slug: string) {
   const candidates = await prisma.team.findMany({
     where: { club: "PURE", published: true },
     select: { id: true, club: true, market: true, divisionCode: true, color: true, name: true },
+    // Seasons reuse team names, so a name points at the live season's team, then
+    // the most recent one.
+    orderBy: [{ season: { active: "desc" } }, { season: { startDate: "desc" } }],
   });
   return candidates.find((t) => teamSlug(t) === slug) ?? null;
 }
@@ -79,6 +89,7 @@ export async function getTeamPageData(slug: string): Promise<TeamPageData | null
     prisma.team.findUnique({
       where: { id: match.id },
       include: {
+        season: { select: { matchFormat: true } },
         facility: { select: { name: true, isPrivate: true, generalArea: true, market: true } },
         coach: { include: { person: { select: { id: true, firstName: true, lastName: true } } } },
         teamContact: { select: { firstName: true, lastName: true } },
@@ -94,7 +105,7 @@ export async function getTeamPageData(slug: string): Promise<TeamPageData | null
         facility: { select: { name: true, isPrivate: true, generalArea: true, market: true } },
         homeTeam: { select: { club: true, market: true, divisionCode: true, color: true, name: true, published: true } },
         awayTeam: { select: { club: true, market: true, divisionCode: true, color: true, name: true, published: true } },
-        lines: { select: { lineNumber: true, isCounting: true, lineWinner: true, games: { select: { gameNumber: true, homeScore: true, awayScore: true } } } },
+        lines: { select: { lineNumber: true, isCounting: true, lineWinner: true, homePlayer1Id: true, homePlayer2Id: true, awayPlayer1Id: true, awayPlayer2Id: true, games: { select: { gameNumber: true, homeScore: true, awayScore: true } } } },
       },
       orderBy: [{ weekNumber: "asc" }, { scheduledAt: "asc" }],
     }),
@@ -119,6 +130,12 @@ export async function getTeamPageData(slug: string): Promise<TeamPageData | null
     : [];
   const pairIndex = new Map<string, (typeof pairings)[number]>();
   for (const pr of pairings) pairIndex.set(`${pr.teamId}|${pr.weekNumber}|${pr.rank}`, pr);
+  // Rotation matches name their players on the lines instead.
+  const lineIds = [...new Set(fixtures.filter((f) => f.matchType === ROTATION_TYPE).flatMap((f) => f.lines.flatMap((l) => [l.homePlayer1Id, l.homePlayer2Id, l.awayPlayer1Id, l.awayPlayer2Id])).filter((x): x is string => !!x))];
+  const lineNames = new Map(
+    (lineIds.length ? await prisma.person.findMany({ where: { id: { in: lineIds } }, select: { id: true, firstName: true, lastName: true } }) : []).map((p) => [p.id, publicPlayerName(p)])
+  );
+  const linePair = (a: string | null, b: string | null) => (a && b ? `${lineNames.get(a) ?? "Player"} / ${lineNames.get(b) ?? "Player"}` : null);
   const pairLabel = (pr: (typeof pairings)[number] | undefined) =>
     pr ? `${publicPlayerName(pr.playerA)} / ${publicPlayerName(pr.playerB)}` : null;
 
@@ -130,6 +147,21 @@ export async function getTeamPageData(slug: string): Promise<TeamPageData | null
   const buildLines = (f: (typeof fixtures)[number], isHome: boolean): LineupLine[] => {
     const oppId = isHome ? f.awayTeamId : f.homeTeamId;
     const out: LineupLine[] = [];
+    if (f.matchType === ROTATION_TYPE) {
+      // Shown once scores are in: a line-up isn't given away before the match.
+      if (f.status !== "COMPLETED") return out;
+      for (const l of [...f.lines].sort((a, b) => a.lineNumber - b.lineNumber)) {
+        const home = linePair(l.homePlayer1Id, l.homePlayer2Id);
+        const away = linePair(l.awayPlayer1Id, l.awayPlayer2Id);
+        out.push({
+          lineNumber: l.lineNumber, isExhibition: false,
+          ourPair: isHome ? home : away, theirPair: isHome ? away : home,
+          games: l.games.map((g) => ({ our: isHome ? g.homeScore : g.awayScore, their: isHome ? g.awayScore : g.homeScore })),
+          result: l.lineWinner ? (l.lineWinner === (isHome ? "HOME" : "AWAY") ? "won" : "lost") : "pending",
+        });
+      }
+      return out;
+    }
     for (let rank = 1; rank <= 4; rank++) {
       const our = pairIndex.get(`${team.id}|${f.weekNumber}|${rank}`);
       const their = oppId ? pairIndex.get(`${oppId}|${f.weekNumber}|${rank}`) : undefined;
@@ -152,6 +184,7 @@ export async function getTeamPageData(slug: string): Promise<TeamPageData | null
     return {
       id: f.id,
       weekNumber: f.weekNumber,
+      matchType: f.matchType,
       scheduledAt: f.scheduledAt,
       status: f.status,
       isHome,
@@ -203,8 +236,16 @@ export async function getTeamPageData(slug: string): Promise<TeamPageData | null
       publicPlayerName(team.teamContact)
     : null;
 
+  const squads = await prisma.team.findMany({
+    where: { parentTeamId: team.id, published: true },
+    select: { club: true, market: true, divisionCode: true, color: true, name: true },
+    orderBy: { name: "asc" },
+  });
+
   return {
     id: team.id,
+    rotation: isRotation(team.season),
+    squads: squads.map((t) => ({ name: teamDisplayName(t) || t.name, slug: teamSlug(t) })),
     displayName: teamDisplayName(team) || team.name,
     shortMarket: team.market,
     divisionCode: team.divisionCode,

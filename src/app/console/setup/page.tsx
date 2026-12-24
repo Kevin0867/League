@@ -13,12 +13,14 @@ import {
   DeleteSeasonButton,
   EditableDivision,
 } from "./SetupForms";
+import { SPRING_2027, isRotation, leagueWeeks, practiceWeeks, seasonWeeks } from "@/lib/domain/seasonCalendar";
 import { getSeasonStats } from "@/lib/domain/seasonStats";
 
 export const dynamic = "force-dynamic";
 
 const OK_MESSAGE: Record<string, string> = {
   createSeason: "Season created.",
+  createSpring: "Spring 2027 is set up: Academy and ACP seasons with the eight-week calendar and divisions. Both are inactive until you make them active.",
   editSeason: "Season updated.",
   deleteSeason: "Season deleted.",
   activateSeason: "Season activated.",
@@ -38,6 +40,7 @@ const OK_MESSAGE: Record<string, string> = {
 
 const ERR_MESSAGE: Record<string, string> = {
   auth: "You are not authorized to manage season setup.",
+  springexists: "Spring 2027 seasons already exist, so nothing was created.",
   fields: "Please fill in the required fields.",
   notfound: "Season not found.",
   hasregistrations: "Can't delete something that has registrations.",
@@ -98,6 +101,9 @@ export default async function SetupPage({
     getSeasonStats(),
   ]);
 
+  const hasSpring = ["PURE_ACADEMY", "ACP"].every((program) =>
+    seasons.some((s) => s.program === program && !s.isTest && s.startDate <= new Date(`${SPRING_2027.endISO}T23:59:59Z`) && s.endDate >= new Date(`${SPRING_2027.startISO}T00:00:00Z`))
+  );
   const activeSeason = seasons.find((s) => s.active && s.program === "PURE_ACADEMY");
   const feeCents = rate?.seasonFeeCents ?? 49500;
   const returningPct = rate?.returningDiscountPct ?? 0;
@@ -160,6 +166,23 @@ export default async function SetupPage({
         </ol>
       </div>
 
+      {!hasSpring && (
+        <div className="card flex flex-wrap items-center justify-between gap-3 border-l-4 border-accent-500">
+          <div className="max-w-2xl">
+            <h2 className="font-semibold text-slate-900">Set up Spring 2027</h2>
+            <p className="mt-0.5 text-sm text-slate-600">
+              Creates the Academy and ACP seasons as published on purepickleball.com: February 1 – April 4, eight practice weeks, a break March 8–14,
+              five home and away matches, and the published divisions. {activeSeason ? `${activeSeason.name} stays live until you switch.` : ""}
+            </p>
+          </div>
+          <form method="POST" action="/api/console/setup">
+            <input type="hidden" name="ticket" value={ticket} />
+            <input type="hidden" name="op" value="createSpring2027" />
+            <button className="btn-primary text-sm">Create Spring 2027</button>
+          </form>
+        </div>
+      )}
+
       <CreateSeasonForm ticket={ticket} />
 
       {seasons.length === 0 && <p className="text-slate-500">No seasons yet — create one to get started.</p>}
@@ -177,6 +200,7 @@ export default async function SetupPage({
               </h2>
               <p className="text-xs text-slate-500">
                 {s.program} · {formatDateRange(s.startDate, s.endDate)} · {s._count.registrations} registrations
+                {isRotation(s) && <> · {practiceWeeks(seasonWeeks(s)).length} practices, {leagueWeeks(seasonWeeks(s)).length} match weeks · <Link href={`/console/calendar?season=${s.id}`} className="text-brand-700 underline">calendar</Link></>}
               </p>
               <p className="mt-0.5 text-xs">
                 <span className="font-medium text-slate-600">Registration:</span>{" "}
@@ -184,7 +208,7 @@ export default async function SetupPage({
               </p>
             </div>
             <div className="flex items-center gap-3">
-              {!s.active && <ActivateButton seasonId={s.id} ticket={ticket} />}
+              {!s.active && <ActivateButton seasonId={s.id} ticket={ticket} warn={`Make ${s.name} the live season? Registration, coach and family views, and the public site switch to it straight away${activeSeason && s.program === "PURE_ACADEMY" ? `, and ${activeSeason.name} becomes inactive. Its results and coach pay stay in Reports and the P&L` : ""}.`} />}
               <form method="POST" action="/api/console/setup">
                 <input type="hidden" name="ticket" value={ticket} />
                 <input type="hidden" name="op" value="toggleSeasonTest" />

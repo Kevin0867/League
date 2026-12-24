@@ -6,8 +6,14 @@
 // two hours per match night, so courts can be released while a facility can
 // still resell them.
 
+import { ROTATION_TYPE, SQUAD_SIZE } from "@/lib/domain/rotation";
+
 // A match fields the top three doubles pairings — six players minimum.
 export const MIN_CONFIRMED_PLAYERS = 6;
+// From Spring 2027 a match is played by four numbered players.
+export function minConfirmedPlayers(matchType?: string | null): number {
+  return matchType === ROTATION_TYPE ? SQUAD_SIZE : MIN_CONFIRMED_PLAYERS;
+}
 export const CONFIRM_WINDOW_HOURS = 48;
 export const NOTICE_DAYS = 7;
 
@@ -35,7 +41,8 @@ export function teamConfirmation(
   teamId: string,
   teamName: string,
   rosterSize: number,
-  statuses: string[]
+  statuses: string[],
+  matchType?: string | null
 ): TeamConfirmation {
   const confirmedPlaying = statuses.filter((s) => s === "PLAYING").length;
   const confirmedNotPlaying = statuses.filter((s) => s === "NOT_PLAYING").length;
@@ -47,7 +54,7 @@ export function teamConfirmation(
     confirmedPlaying,
     confirmedNotPlaying,
     unconfirmed,
-    enough: confirmedPlaying >= MIN_CONFIRMED_PLAYERS,
+    enough: confirmedPlaying >= minConfirmedPlayers(matchType),
   };
 }
 

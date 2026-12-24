@@ -61,7 +61,7 @@ export function splitRoles(roles: Role[]): { role: Role; extraRoles: Role[] } {
 
 /// Markets (cities) the academy serves — the location options players rank on
 /// the registration form. Facility-specific assignments happen later.
-export const ACADEMY_MARKETS = ["Scottsdale", "Phoenix", "Gilbert", "Mesa"] as const;
+export const ACADEMY_MARKETS = ["Scottsdale", "Mesa", "Gilbert", "Phoenix", "Peoria", "Surprise", "Anthem"] as const;
 
 export const AGREEMENT_STATUS = [
   "IDENTIFIED",
@@ -123,7 +123,7 @@ export const AVAILABILITY_STATUS = [
   "UNCONFIRMED",
 ] as const;
 
-export const TEAM_ORIGIN = ["PURE_ACADEMY", "ACP_CLUB"] as const;
+export const TEAM_ORIGIN = ["PURE_ACADEMY", "ACP_CLUB", "ACP_SQUAD"] as const;
 
 export const WEEKDAYS = [
   "MON",

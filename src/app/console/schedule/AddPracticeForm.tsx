@@ -95,6 +95,10 @@ export function AddPracticeForm({
           <input type="checkbox" name="notify" value="1" defaultChecked />
           Notify the team
         </label>
+        <label className="flex items-center gap-2 text-sm text-slate-600 sm:col-span-5">
+          <input type="checkbox" name="force" value="1" />
+          Add even if there&apos;s a court or coach clash
+        </label>
         <div className="sm:col-span-1">
           <button className="btn-primary w-full">Add practice</button>
         </div>

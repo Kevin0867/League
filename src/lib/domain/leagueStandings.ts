@@ -4,17 +4,22 @@
 // bracket draws never diverge. Ranked over the explicit league roster
 // (LeagueTeam), not grouped by division.
 import { prisma } from "@/lib/db";
-import { computeStandings, pointDiff, type FixtureResult, type TeamStanding } from "@/lib/domain/standings";
+import { blankStanding, computeStandings, pointDiff, rankRotation, type FixtureResult, type TeamStanding } from "@/lib/domain/standings";
 import { teamDisplayName, teamSlug } from "@/lib/domain/teamName";
+import { isRotation } from "@/lib/domain/seasonCalendar";
 import { bracketKeyForTeam, bracketLabel, bracketSortKey } from "@/lib/domain/bracketGroups";
 
-export type LeagueStandingRow = TeamStanding & { teamName: string; teamSlug: string };
+/// `review` = level with another team on every published tie-breaker, so the
+/// Commissioner decides. Only a rotation season sets it.
+export type LeagueStandingRow = TeamStanding & { teamName: string; teamSlug: string; review?: boolean };
 
-function blankStanding(teamId: string): TeamStanding {
-  return {
-    teamId, played: 0, matchesWon: 0, matchesLost: 0, linesWon: 0, linesLost: 0,
-    gamesWon: 0, gamesLost: 0, pointsFor: 0, pointsAgainst: 0, forfeits: 0, points: 0,
-  };
+/// Rank rows by the season's own method: rotation seasons use the published
+/// games-won order, line-based seasons keep the Fall order.
+function rankBySeason(rows: LeagueStandingRow[], fixtures: FixtureResult[], rotation: boolean): LeagueStandingRow[] {
+  const byName = [...rows].sort((a, b) => a.teamName.localeCompare(b.teamName));
+  if (!rotation) return byName.sort(rankRows);
+  const { rows: ranked, review } = rankRotation(byName, fixtures);
+  return ranked.map((r) => ({ ...r, review: review.has(r.teamId) }));
 }
 
 // Ranking: match points, then line differential, then point differential across
@@ -34,7 +39,8 @@ function rankRows(a: LeagueStandingRow, b: LeagueStandingRow): number {
 /// Whichever published teams an admin added play a single round-robin and share
 /// one leaderboard. Teams with no games yet appear at the bottom, 0 across.
 export async function leagueStandingsFlat(seasonId: string): Promise<LeagueStandingRow[]> {
-  const [entries, fixtures] = await Promise.all([
+  const [season, entries, fixtures] = await Promise.all([
+    prisma.season.findUnique({ where: { id: seasonId }, select: { matchFormat: true } }),
     prisma.leagueTeam.findMany({
       where: { seasonId },
       include: {
@@ -61,6 +67,7 @@ export async function leagueStandingsFlat(seasonId: string): Promise<LeagueStand
     awayTeamId: f.awayTeamId,
     status: f.status,
     forfeitedById: f.forfeitedById,
+    matchType: f.matchType,
     lines: f.lines.map((l) => ({
       lineNumber: l.lineNumber,
       isCounting: l.isCounting,
@@ -71,13 +78,13 @@ export async function leagueStandingsFlat(seasonId: string): Promise<LeagueStand
   const standings = computeStandings(fixtureResults);
   const ranked = new Map(standings.map((s) => [s.teamId, s]));
 
-  return entries
+  const rows = entries
     .map((e) => ({
       ...(ranked.get(e.team.id) ?? blankStanding(e.team.id)),
       teamName: identity.get(e.team.id)?.name ?? "—",
       teamSlug: identity.get(e.team.id)?.slug ?? "",
-    }))
-    .sort(rankRows);
+    }));
+  return rankBySeason(rows, fixtureResults, isRotation(season));
 }
 
 export type LeagueDivisionStandings = { key: string; label: string; rows: LeagueStandingRow[] };
@@ -86,7 +93,8 @@ export type LeagueDivisionStandings = { key: string; label: string; rows: League
 /// own competition (all 3.0 women ranked together, etc.), matching how fixtures
 /// are generated. Groups are ordered Men's → Women's → youth → Unassigned.
 export async function leagueStandingsByDivision(seasonId: string): Promise<LeagueDivisionStandings[]> {
-  const [entries, fixtures] = await Promise.all([
+  const [season, entries, fixtures] = await Promise.all([
+    prisma.season.findUnique({ where: { id: seasonId }, select: { matchFormat: true } }),
     prisma.leagueTeam.findMany({
       where: { seasonId },
       include: {
@@ -104,6 +112,7 @@ export async function leagueStandingsByDivision(seasonId: string): Promise<Leagu
     awayTeamId: f.awayTeamId,
     status: f.status,
     forfeitedById: f.forfeitedById,
+    matchType: f.matchType,
     lines: f.lines.map((l) => ({
       lineNumber: l.lineNumber,
       isCounting: l.isCounting,
@@ -124,7 +133,7 @@ export async function leagueStandingsByDivision(seasonId: string): Promise<Leagu
   }
 
   return [...groups.entries()]
-    .map(([key, rows]) => ({ key, label: bracketLabel(key), rows: rows.sort(rankRows) }))
+    .map(([key, rows]) => ({ key, label: bracketLabel(key), rows: rankBySeason(rows, fixtureResults, isRotation(season)) }))
     .sort((a, b) => {
       const ka = bracketSortKey(a.key), kb = bracketSortKey(b.key);
       return ka[0] - kb[0] || ka[1] - kb[1] || ka[2].localeCompare(kb[2]);

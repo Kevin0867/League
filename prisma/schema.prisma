@@ -406,8 +406,10 @@ model Team {
   progressShared Boolean  @default(false)
 
   /// Origin — must NOT assume a team belongs to PURE Academy (§12)
-  /// PURE_ACADEMY | ACP_CLUB
+  /// PURE_ACADEMY | ACP_CLUB | ACP_SQUAD (a 4-player ACP team drawn from an
+  /// 8-player Academy team; parentTeamId names that team)
   origin        String    @default("PURE_ACADEMY")
+  parentTeamId  String?
   clubName      String?   // for outside ACP clubs
 
   /// Identity stored as separate parts; the display name is ALWAYS rendered from
@@ -470,6 +472,7 @@ model Team {
 
   @@index([seasonId, divisionId])
   @@index([coachId])
+  @@index([parentTeamId])
   @@index([club, market, divisionCode])
 }
 
@@ -1328,6 +1331,12 @@ model Season {
   isTest     Boolean  @default(false)
   createdAt  DateTime @default(now())
 
+  /// How this season's ACP matches are played: LINES (Fall 2026 — doubles lines
+  /// plus an exhibition) | ROTATION (Spring 2027 on — four numbered players a
+  /// side, three rounds on two courts, six games). Stored per season so a new
+  /// format never re-reads an old season's results.
+  matchFormat String  @default("LINES")
+
   /// Editable season arc. Auto-filled from the standard 12-week template the
   /// first time it's initialized, then editable per week (dates, focus,
   /// milestone). Null = show the standard template read-only.
@@ -1546,7 +1555,8 @@ model Fixture {
   forfeitedById String?
 
   /// Match format: TEAM_3 (three counting lines + exhibition, default), TEAM_5
-  /// (five counting lines), or SINGLE_LINE (one line). Drives how many lines the
+  /// (five counting lines), SINGLE_LINE (one line), or ROTATION_6 (four numbered
+  /// players a side, six one-game lines over three rounds). Drives how many lines the
   /// score sheet renders and which lines count toward standings.
   matchType   String   @default("TEAM_3")
 
@@ -1691,7 +1701,8 @@ model DuprSubmission {
   id          String   @id @default(cuid())
   fixtureId   String   @unique
   fixture     Fixture  @relation(fields: [fixtureId], references: [id], onDelete: Cascade)
-  /// PENDING | SUBMITTED | REJECTED | EXCLUDED (forfeit/no-play)
+  /// PENDING | READY (accounts verified, not yet entered) | SUBMITTED (an admin
+  /// marked it entered in DUPR) | REJECTED | EXCLUDED (forfeit/no-play)
   status      String   @default("PENDING")
   attempts    Int      @default(0)
   lastError   String?

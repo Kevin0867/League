@@ -16,6 +16,8 @@ import {
   buildKotcRound1, kotcCourts, kotcDefaultRounds, kotcWinnerTarget, kotcLoserTarget, kotcDeadAway,
 } from "@/lib/domain/bracketKotc";
 import { computeStandings, type FixtureResult } from "@/lib/domain/standings";
+import { leagueStandingsByDivision } from "@/lib/domain/leagueStandings";
+import { isRotation, seasonWeeks } from "@/lib/domain/seasonCalendar";
 
 // Championship mutations as native-form-POST route handlers with ticket auth.
 // Route handlers 303-redirect to a fresh GET (which carries the session
@@ -24,15 +26,26 @@ import { computeStandings, type FixtureResult } from "@/lib/domain/standings";
 // /api/console/facilities.
 export const dynamic = "force-dynamic";
 
-// Championship week starts Monday Dec 7, 2026; division events run Mon–Fri.
-function roundDate(round: number): Date {
-  const d = new Date(Date.UTC(2026, 11, 7, 12, 0, 0));
-  d.setUTCDate(d.getUTCDate() + (round - 1));
-  return d;
+/** Day r of a season's championship week: from the week marked "championship" on
+ *  its calendar (Mon Dec 7, 2026 for Fall; Mon Mar 29, 2027 for Spring). */
+async function championshipDates(seasonId: string): Promise<(round: number) => Date> {
+  const season = await prisma.season.findUnique({ where: { id: seasonId }, select: { calendar: true, startDate: true, endDate: true } });
+  const weeks = seasonWeeks(season);
+  const start = (weeks.find((w) => w.kind === "championship") ?? weeks[weeks.length - 1]).startISO;
+  return (round) => new Date(Date.parse(`${start}T12:00:00Z`) + (round - 1) * 86_400_000);
 }
 
 /** Seed a division's champ-eligible teams by standings order. */
 async function seedTeams(seasonId: string, divisionId: string): Promise<string[]> {
+  // Rotation seasons seed from the published order — the same ladder everyone sees.
+  const season = await prisma.season.findUnique({ where: { id: seasonId }, select: { matchFormat: true } });
+  if (isRotation(season)) {
+    const ladder = (await leagueStandingsByDivision(seasonId)).flatMap((g) => g.rows.map((r) => r.teamId));
+    const eligible = await prisma.team.findMany({ where: { seasonId, divisionId, champEligible: true }, select: { id: true } });
+    const place = new Map(ladder.map((id, i) => [id, i]));
+    return eligible.map((t) => t.id).sort((a, b) => (place.get(a) ?? 999) - (place.get(b) ?? 999));
+  }
+
   const teams = await prisma.team.findMany({ where: { seasonId, divisionId } });
   const teamIds = teams.map((t) => t.id);
 
@@ -325,7 +338,7 @@ async function generateBracket(
   if (!division) return back("?err=division");
   const seasonId = division.seasonId;
 
-  const seeded = await seedTeams(seasonId, divisionId);
+  const [seeded, roundDate] = await Promise.all([seedTeams(seasonId, divisionId), championshipDates(seasonId)]);
   if (seeded.length < 2) return back("?err=eligible");
 
   const formatRaw = String(formData.get("format") ?? "single").trim();

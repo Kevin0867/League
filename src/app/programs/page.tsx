@@ -3,6 +3,7 @@ import Link from "next/link";
 import { PublicNav } from "@/components/PublicNav";
 import { SiteFooter } from "@/components/SiteFooter";
 import { prisma } from "@/lib/db";
+import { SPRING_DATES } from "@/lib/domain/springSeason";
 import { formatDateRange } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +19,7 @@ function schoolBand(name: string): string {
 
 export const metadata: Metadata = {
   title: { absolute: "Programs & Divisions — PURE Academy" },
-  description: "Youth and adult ELITE TEAMS by age and DUPR band, 2.5 through 5.0+. Six practice weeks, five league weeks, and the ACP Championship.",
+  description: "Youth and adult teams by age and level. Eight weekly practices, five home and away ACP matches, and championships for qualifying teams.",
   alternates: { canonical: "/programs" },
 };
 
@@ -37,8 +38,8 @@ export default async function ProgramsPage() {
       <div className="mx-auto max-w-4xl px-4 py-10">
         <h1 className="display text-3xl text-brand-900 sm:text-4xl">Programs &amp; divisions</h1>
         <p className="mt-2 text-slate-600">
-          A twelve-session season per team: six practice weeks, five league weeks, and
-          championship week. Youth divisions run by school level; adult divisions by DUPR band.
+          Spring 2027 runs {SPRING_DATES}: eight weekly team practices, five home and away
+          matches, and championships for qualifying teams. Youth divisions run by school level; adult divisions by rating.
         </p>
 
         <div className="mt-8 space-y-8">
@@ -61,7 +62,7 @@ export default async function ProgramsPage() {
                     <div className="font-medium text-slate-800 group-hover:text-brand-800">{d.name}</div>
                     <div className="text-xs text-slate-500">
                       {d.divisionType === "DUPR_BAND"
-                        ? `DUPR ${d.minRating ?? "?"}–${d.maxRating ?? "?"}`
+                        ? d.minRating == null && d.maxRating == null ? "By rating" : d.minRating == null ? `DUPR ${d.maxRating} and under` : d.maxRating == null ? `DUPR ${d.minRating} and up` : `DUPR ${d.minRating}–${d.maxRating}`
                         : schoolBand(d.name)}
                     </div>
                     <span className="mt-2 text-xs font-semibold text-brand-600 opacity-0 transition-opacity group-hover:opacity-100">

@@ -4,10 +4,10 @@ import { notFound } from "next/navigation";
 import { PublicNav } from "@/components/PublicNav";
 import { SiteFooter } from "@/components/SiteFooter";
 import { StatusBadge } from "@/components/StatusBadge";
-import { formatDate, formatTime12 } from "@/lib/time";
+import { fixtureWhen, formatTime12 } from "@/lib/time";
 import { getTeamPageData, type TeamFixtureView } from "@/lib/domain/teamPage";
 import { listTeamPagePhotos } from "@/lib/domain/teamPhotos";
-import { leagueWeekLabel } from "@/lib/domain/seasonCalendar";
+import { leagueWeekText } from "@/lib/domain/seasonCalendar";
 
 export const dynamic = "force-dynamic";
 
@@ -76,13 +76,13 @@ export default async function TeamPage({
         {/* Record */}
         {rec && (
           <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <Stat value={`${rec.matchesWon}–${rec.matchesLost}`} label="Match record" />
-            <Stat value={`${rec.linesWon}–${rec.linesLost}`} label="Lines won–lost" />
+            <Stat value={data.rotation ? `${rec.matchesWon}–${rec.matchesLost}–${rec.matchesTied}` : `${rec.matchesWon}–${rec.matchesLost}`} label={data.rotation ? "Won–lost–tied" : "Match record"} />
+            <Stat value={`${rec.linesWon}–${rec.linesLost}`} label={data.rotation ? "Games won–lost" : "Lines won–lost"} />
             <Stat
               value={(() => { const d = rec.pointsFor - rec.pointsAgainst; return d > 0 ? `+${d}` : `${d}`; })()}
               label="Point differential"
             />
-            <Stat value={rec.points} label="League points" />
+            {!data.rotation && <Stat value={rec.points} label="League points" />}
           </div>
         )}
 
@@ -142,6 +142,15 @@ export default async function TeamPage({
 
           {/* Right: schedule */}
           <div className="space-y-6 lg:col-span-2">
+            {data.squads.length > 0 && (
+              <div className="card">
+                <h2 className="font-semibold text-slate-900">ACP teams</h2>
+                <p className="mt-1 text-sm text-slate-500">This Academy team plays league matches as two four-player teams.</p>
+                <ul className="mt-2 flex flex-wrap gap-2 text-sm">
+                  {data.squads.map((t) => <li key={t.slug}><Link href={`/teams/${t.slug}`} className="btn-secondary text-sm">{t.name}</Link></li>)}
+                </ul>
+              </div>
+            )}
             <div className="card">
               <h2 className="font-semibold text-slate-900">Upcoming</h2>
               {data.upcoming.length === 0 ? (
@@ -208,7 +217,7 @@ function FixtureRow({ f }: { f: TeamFixtureView }) {
           )}
         </div>
         <div className="text-xs text-slate-400">
-          Week {leagueWeekLabel(f.weekNumber)} · {formatDate(f.scheduledAt)}
+          {leagueWeekText(f.weekNumber, f.matchType)} · {fixtureWhen(f)}
           {f.facilityName ? ` · ${f.facilityName}` : ""}
         </div>
       </div>
@@ -229,7 +238,7 @@ function FixtureRow({ f }: { f: TeamFixtureView }) {
             <tbody className="divide-y divide-slate-50">
               {f.lines.map((l) => (
                 <tr key={l.lineNumber} className={l.result === "won" ? "text-emerald-700" : l.result === "lost" ? "text-rose-600" : "text-slate-600"}>
-                  <td className="py-1.5 pr-2 font-semibold text-slate-500">L{l.lineNumber}{l.isExhibition ? " · exh" : ""}</td>
+                  <td className="py-1.5 pr-2 font-semibold text-slate-500">{f.matchType === "ROTATION_6" ? `R${Math.ceil(l.lineNumber / 2)} C${l.lineNumber % 2 === 1 ? 1 : 2}` : `L${l.lineNumber}`}{l.isExhibition ? " · exh" : ""}</td>
                   <td className="py-1.5 pr-2">
                     <div className="font-medium text-slate-800">{l.ourPair ?? "TBD"}</div>
                     <div className="text-slate-400">vs {l.theirPair ?? "TBD"}</div>

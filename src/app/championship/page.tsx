@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: { absolute: "ACP Championship — Arizona Club Pickleball" },
-  description: "Championship week, December 7–13, 2026. Division events Monday to Friday.",
+  description: "Arizona Club Pickleball championship brackets by division.",
   alternates: { canonical: "/championship" },
 };
 
@@ -19,16 +19,16 @@ export default async function PublicChampionshipPage() {
 
   const divisionIds = [...new Set(matches.map((m) => m.divisionId))];
   const divisions = divisionIds.length
-    ? await prisma.division.findMany({ where: { id: { in: divisionIds } } })
+    ? await prisma.division.findMany({ where: { id: { in: divisionIds } }, include: { season: { select: { name: true } } } })
     : [];
-  const divName: Record<string, string> = Object.fromEntries(divisions.map((d) => [d.id, d.name]));
+  const divName: Record<string, string> = Object.fromEntries(divisions.map((d) => [d.id, `${d.season.name} · ${d.name}`]));
 
   return (
     <div>
       <PublicNav />
       <div className="mx-auto max-w-5xl px-4 py-10">
         <h1 className="display text-3xl text-brand-900 sm:text-4xl">Championship bracket</h1>
-        <p className="mt-2 text-slate-600">Championship week, December 7–13. Single-elimination, seeded by division standings.</p>
+        <p className="mt-2 text-slate-600">Championship play by division, seeded from the standings.</p>
 
         <div className="mt-8 space-y-10">
           {divisionIds.length === 0 && (

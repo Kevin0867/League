@@ -5,11 +5,12 @@ import { actorFromForm } from "@/lib/auth";
 import { can } from "@/lib/rbac";
 import { audit } from "@/lib/audit";
 import { dispatchMessage } from "@/lib/messaging";
-import { generatePracticeDates, cancellationOutcome } from "@/lib/domain/schedule";
+import { plannedPractices, cancellationOutcome } from "@/lib/domain/schedule";
 import { ensureCoachCalendarToken } from "@/lib/domain/coachCalendar";
 import { icsInvite, phoenixWallTimeToUtc, type IcsEvent } from "@/lib/domain/ics";
 import { coachSessionConflicts } from "@/lib/domain/coachSchedule";
 import { isBookable, DOW } from "@/lib/domain/facilityWindows";
+import { isCourtTimeFree } from "@/lib/domain/courtHold";
 import { coachedTeamIdsForUser } from "@/lib/domain/coachingAccess";
 import { assignSessionSub } from "@/lib/domain/coachSub";
 import { addTeamAssistantToSessions } from "@/lib/domain/teamCoachSessions";
@@ -22,7 +23,6 @@ import { resendSessionReminder } from "@/lib/domain/sessionReminders";
 // and bounce through the console layout's auth. See /api/console/facilities.
 export const dynamic = "force-dynamic";
 
-const PRACTICE_WEEKS = 6;
 // Practices are 2 hours.
 const DEFAULT_DURATION_MIN = 120;
 const DEFAULT_COURTS = 2;
@@ -32,6 +32,28 @@ function addMinutes(hhmm: string, minutes: number): string {
   const total = (h * 60 + m + minutes) % (24 * 60);
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 }
+
+/** What stops these practices: courts already taken, or the coach already
+ *  teaching. One line per problem date; empty when all is clear. */
+async function practiceClashes(opts: { facilityId: string | null; coachId: string | null; dates: Date[]; start: string; end: string }): Promise<string[]> {
+  const out: string[] = [];
+  const facility = opts.facilityId ? await prisma.facility.findUnique({ where: { id: opts.facilityId }, select: { name: true, courtCount: true } }) : null;
+  if (facility && facility.courtCount < DEFAULT_COURTS) {
+    out.push(`${facility.name} is listed with ${facility.courtCount} court${facility.courtCount === 1 ? "" : "s"} in Facilities, and a practice uses ${DEFAULT_COURTS}`);
+  }
+  for (const date of opts.dates) {
+    const label = formatDate(date);
+    if (facility && facility.courtCount >= DEFAULT_COURTS) {
+      const free = await isCourtTimeFree(opts.facilityId!, date.toISOString().slice(0, 10), opts.start, opts.end, DEFAULT_COURTS);
+      if (!free.ok) out.push(`${label}: ${free.reason ?? "courts taken"} at ${facility.name}`);
+    }
+    if (opts.coachId && (await coachSessionConflicts({ coachId: opts.coachId, date, startTime: opts.start, endTime: opts.end })).length) {
+      out.push(`${label}: the coach already has a class then`);
+    }
+  }
+  return out;
+}
+const clashText = (c: string[]) => `${c.slice(0, 4).join("; ")}${c.length > 4 ? `; and ${c.length - 4} more` : ""}.`;
 
 type SchedActor = { userId: string; roles: import("@/lib/enums").Role[] };
 
@@ -77,7 +99,14 @@ export async function POST(req: Request) {
   const returnTo = rawReturn.startsWith("/console/schedule") || rawReturn.startsWith("/console/teams/")
     ? rawReturn
     : "/console/schedule";
-  const back = (qs: string) => NextResponse.redirect(new URL(`${returnTo}${qs}`, origin), 303);
+  // The Schedule page shows the live season, so an action on a team from another
+  // one (setting Spring up early) returns to that season.
+  let viewing = "";
+  if (returnTo === "/console/schedule" && formData.get("teamId")) {
+    const t = await prisma.team.findUnique({ where: { id: String(formData.get("teamId")) }, select: { seasonId: true, season: { select: { active: true } } } });
+    if (t && !t.season.active) viewing = `&season=${t.seasonId}`;
+  }
+  const back = (qs: string) => NextResponse.redirect(new URL(`${returnTo}${qs}${viewing}`, origin), 303);
 
   const actor = await actorFromForm(formData);
   const op = String(formData.get("op") ?? "");
@@ -172,8 +201,16 @@ export async function POST(req: Request) {
       })
     ).map((b) => b.date);
 
-    const dates = generatePracticeDates(team.season.startDate, team.dayOfWeek, PRACTICE_WEEKS, blackouts);
+    const plan = plannedPractices(team.season, team.dayOfWeek, blackouts);
+    const dates = plan.map((p) => p.date);
     const endTime = addMinutes(team.startTime, DEFAULT_DURATION_MIN);
+
+    // Nothing is saved until the courts and the coach are clear, unless the admin
+    // has seen the clashes and chosen to schedule anyway.
+    if (String(formData.get("force") ?? "") !== "1") {
+      const clashes = await practiceClashes({ facilityId: team.facilityId, coachId: team.coachId, dates, start: team.startTime, end: endTime });
+      if (clashes.length) return back(`?err=clash&clashTeam=${teamId}&msg=${encodeURIComponent(clashText(clashes))}`);
+    }
 
     const created: { id: string; date: Date }[] = [];
     for (let i = 0; i < dates.length; i++) {
@@ -187,7 +224,7 @@ export async function POST(req: Request) {
           endTime,
           courtCount: DEFAULT_COURTS,
           status: "SCHEDULED",
-          weekNumber: i + 1,
+          weekNumber: plan[i].week,
           teams: { create: { teamId } },
           ...(team.coachId ? { coaches: { create: { coachId: team.coachId, role: "PRIMARY" } } } : {}),
         },
@@ -429,7 +466,7 @@ export async function POST(req: Request) {
     if (!actor) return back("?err=auth");
     const teamId = String(formData.get("teamId") ?? "");
     const dateStr = String(formData.get("date") ?? "").trim();
-    const team = await prisma.team.findUnique({ where: { id: teamId }, include: { season: { select: { startDate: true } }, assistantCoaches: { select: { coachId: true } } } });
+    const team = await prisma.team.findUnique({ where: { id: teamId }, include: { season: { select: { startDate: true, endDate: true, calendar: true, matchFormat: true } }, assistantCoaches: { select: { coachId: true } } } });
     if (!team) return back("?err=team");
     if (!can(actor.roles, "manageScheduling")) {
       const mine = await coachedTeamIdsForUser(actor.userId);
@@ -447,13 +484,14 @@ export async function POST(req: Request) {
     const existingCount = await prisma.session.count({ where: { type: "PRACTICE", teams: { some: { teamId } } } });
     if (existingCount === 0 && team.dayOfWeek && team.startTime && team.season?.startDate) {
       const blackouts = (await prisma.blackoutDate.findMany({ where: { OR: [{ facilityId: null }, { facilityId: team.facilityId }] } })).map((b) => b.date);
-      const dates = generatePracticeDates(team.season.startDate, team.dayOfWeek, PRACTICE_WEEKS, blackouts);
+      const plan = plannedPractices(team.season, team.dayOfWeek, blackouts);
+      const dates = plan.map((p) => p.date);
       for (let i = 0; i < dates.length; i++) {
         await prisma.session.create({
           data: {
             seasonId: team.seasonId, type: "PRACTICE", facilityId: team.facilityId,
             date: dates[i], startTime: team.startTime, endTime, courtCount: DEFAULT_COURTS,
-            status: "SCHEDULED", weekNumber: i + 1,
+            status: "SCHEDULED", weekNumber: plan[i].week,
             teams: { create: { teamId } },
             ...(team.coachId ? { coaches: { create: { coachId: team.coachId, role: "PRIMARY" } } } : {}),
           },
@@ -463,7 +501,7 @@ export async function POST(req: Request) {
     }
 
     // Find the session for the requested day; create a single one if it's still
-    // missing (e.g. a make-up date outside the six generated weeks).
+    // missing (e.g. a make-up date outside the generated weeks).
     let sess = await prisma.session.findFirst({
       where: { type: "PRACTICE", teams: { some: { teamId } }, date: { gte: dayStart, lt: dayEnd } },
       select: { id: true },
@@ -521,6 +559,11 @@ export async function POST(req: Request) {
         const dow = DOW[parsed.getUTCDay()];
         if (!isBookable(blocks, dow, startTime).ok) return back("?err=addslot");
       }
+    }
+
+    if (String(formData.get("force") ?? "") !== "1") {
+      const clashes = await practiceClashes({ facilityId, coachId: team.coachId, dates: [parsed], start: startTime, end: endTime });
+      if (clashes.length) return back(`?err=clashadd&msg=${encodeURIComponent(clashText(clashes))}`);
     }
 
     const created = await prisma.session.create({

@@ -8,7 +8,7 @@ import { formatCents } from "@/lib/money";
 import { mintConsoleTicket } from "@/lib/auth";
 import { NOTICE_DAYS } from "@/lib/domain/availability";
 import { MessageFrame } from "@/components/MessageFrame";
-import { formatTime12, formatDate, formatStamp, formatSessionDay, phoenixDateInput } from "@/lib/time";
+import { formatTime12, fixtureWhen, formatDate, formatStamp, formatSessionDay, phoenixDateInput } from "@/lib/time";
 import { STAFF_ONLY_TRIGGERS } from "@/lib/messaging";
 import { Notice } from "@/components/Notice";
 import { ImageUploadForm } from "@/components/ImageUploadForm";
@@ -700,7 +700,7 @@ export default async function PortalHome({
                         {f.homeTeam?.name} <span className="text-slate-400">vs</span> {f.awayTeam?.name}
                       </div>
                       <div className="text-xs text-slate-400">
-                        {formatDate(f.scheduledAt)} · {f.facility?.name ?? "hub TBD"} · {person.firstName}
+                        {fixtureWhen(f)} · {f.facility?.name ?? "location to come"} · {person.firstName}
                         {hoursOut <= 48 && hoursOut > 0 && <span className="ml-2 text-amber-600">confirm within {hoursOut}h</span>}
                       </div>
                     </div>
