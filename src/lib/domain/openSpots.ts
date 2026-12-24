@@ -8,6 +8,7 @@ import { signWaiverToken } from "@/lib/domain/waiverRenewal";
 import { mintPortalAccessLink } from "@/lib/domain/passwordResetSend";
 import { describeTeamPractice, dayOfWeekPlural, practiceTimeRange } from "@/lib/domain/practiceInfo";
 import { teamCategoryLabel } from "@/lib/domain/teamName";
+import { publicVenueLabel } from "@/lib/domain/venue";
 import { appUrl } from "@/lib/stripe";
 import { formatSessionDay, formatTime12, phoenixDateInput } from "@/lib/time";
 
@@ -59,6 +60,9 @@ export type OpenSpotTeam = {
   waitlistCount: number;
   waitlistCap: number;
   waitlistOpen: boolean;
+  /** Everything already booked, so a family can check dates before signing up. */
+  practices: string[];
+  matches: { squad: string; dates: string[] }[];
 };
 
 /** The teams to show — either only those with room (public page) or all
@@ -79,6 +83,31 @@ export async function listOpenSpotTeams(seasonId: string, opts?: { includeFull?:
   const teamIds = teams.map((t) => t.id);
   const wlCounts = teamIds.length
     ? await prisma.teamWaitlist.groupBy({ by: ["teamId"], where: { teamId: { in: teamIds } }, _count: { _all: true } })
+    : [];
+  // Booked practices, and matches for each of the team's 4-player ACP teams.
+  const [sessions, squads] = await Promise.all([
+    teamIds.length
+      ? prisma.sessionTeam.findMany({
+          where: { teamId: { in: teamIds }, session: { type: "PRACTICE", status: { in: ["SCHEDULED", "RESCHEDULED"] } } },
+          select: { teamId: true, session: { select: { date: true, startTime: true } } },
+          orderBy: { session: { date: "asc" } },
+        })
+      : [],
+    teamIds.length
+      ? prisma.team.findMany({
+          where: { parentTeamId: { in: teamIds }, leagueEntries: { some: { season: { active: true } } } },
+          select: { id: true, name: true, parentTeamId: true },
+          orderBy: { name: "asc" },
+        })
+      : [],
+  ]);
+  const squadIds = squads.map((s) => s.id);
+  const fixtures = squadIds.length
+    ? await prisma.fixture.findMany({
+        where: { season: { active: true }, status: { in: ["SCHEDULED", "CONFIRMED", "RESCHEDULED"] }, OR: [{ homeTeamId: { in: squadIds } }, { awayTeamId: { in: squadIds } }] },
+        select: { homeTeamId: true, awayTeamId: true, scheduledAt: true, matchType: true, facility: { select: { name: true, isPrivate: true, generalArea: true, market: true } } },
+        orderBy: { scheduledAt: "asc" },
+      })
     : [];
   const wlByTeam = new Map(wlCounts.map((w) => [w.teamId, w._count._all]));
   const rows = teams.map((t) => {
@@ -113,6 +142,16 @@ export async function listOpenSpotTeams(seasonId: string, opts?: { includeFull?:
       waitlistCount,
       waitlistCap: WAITLIST_CAP,
       waitlistOpen: full && waitlistCount < WAITLIST_CAP,
+      practices: sessions.filter((s) => s.teamId === t.id).map((s) => `${formatSessionDay(s.session.date, "short")}, ${formatTime12(s.session.startTime)}`),
+      matches: squads
+        .filter((s) => s.parentTeamId === t.id)
+        .map((s) => ({
+          squad: s.name.replace(`${t.name} `, "Team "),
+          dates: fixtures
+            .filter((x) => x.homeTeamId === s.id || x.awayTeamId === s.id)
+            .map((x) => `${formatSessionDay(x.scheduledAt, "short")}, ${formatTime12(x.scheduledAt.toISOString().slice(11, 16))} · ${x.homeTeamId === s.id ? "home" : "away"} · ${publicVenueLabel(x.facility) ?? "location to come"}`),
+        }))
+        .filter((s) => s.dates.length > 0),
     };
   });
   // Public page shows every team: those with open spots, plus full ones (which

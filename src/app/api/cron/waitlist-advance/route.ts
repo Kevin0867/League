@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { syncAllSquads } from "@/lib/domain/rotationMatch";
 import { advanceAllWaitlists } from "@/lib/domain/teamWaitlist";
 
 // Runs periodically. For every team with waitlist activity, expires any offer
@@ -14,5 +15,8 @@ export async function GET(req: Request) {
     return new NextResponse("unauthorized", { status: 401 });
   }
   const { teams } = await advanceAllWaitlists();
+  // Rosters may have changed since the last run; keep the 4-player ACP teams level
+  // with them. Never let a problem here fail the waitlist run.
+  await syncAllSquads().catch((e) => console.error("syncAllSquads failed", e));
   return NextResponse.json({ ok: true, teams });
 }

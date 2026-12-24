@@ -7,8 +7,8 @@ import { groupTeamsIntoBrackets } from "@/lib/domain/bracketGroups";
 import { addMinutesHHMM, isCourtTimeFree, toMin } from "@/lib/domain/courtHold";
 import { dateInWeek, leagueWeeks, seasonWeeks, type SeasonDates } from "@/lib/domain/seasonCalendar";
 import {
-  ROTATION_COURTS, ROTATION_MINUTES, ROTATION_SCORING, ROTATION_SLOTS, ROTATION_TYPE,
-  SQUAD_SIZE, rotationLabel, rotationPairs, splitSquads,
+  ACADEMY_TEAM_SIZE, ROTATION_COURTS, ROTATION_MINUTES, ROTATION_SCORING, ROTATION_SLOTS, ROTATION_TYPE,
+  rotationLabel, rotationPairs, splitSquads, squadsForCapacity,
 } from "@/lib/domain/rotation";
 
 // Database work behind the Spring 2027 ACP format: drawing 4-player squads from
@@ -47,95 +47,157 @@ export async function writeRotationLineup(fixtureId: string, side: "HOME" | "AWA
   );
 }
 
-export type SquadSync = { teamsRead: number; created: number; added: number; removed: number; short: string[]; tooFew: string[] };
+export type SquadSync = { teamsRead: number; created: number; added: number; removed: number; filling: string[] };
 
-/**
- * Create the ACP squads for a rotation season from its Academy season's teams:
- * two balanced 4-player squads from a full team of 8, one from a team of 4–7.
- * Safe to run again after rosters change — players who joined go to the smaller
- * squad, players who left come off, and nobody already placed is moved, except
- * when a team first reaches 8 and its single squad is split in two.
- */
-export async function syncSquads(acpSeasonId: string, actorId: string): Promise<SquadSync | null> {
-  const acp = await prisma.season.findUnique({ where: { id: acpSeasonId }, include: { divisions: true } });
-  if (!acp) return null;
-  const academy = await prisma.season.findFirst({
+/** The Academy season played alongside an ACP rotation season. */
+async function academySeasonFor(acp: { isTest: boolean; startDate: Date; endDate: Date }) {
+  return prisma.season.findFirst({
     where: { program: "PURE_ACADEMY", isTest: acp.isTest, matchFormat: "ROTATION", startDate: { lte: acp.endDate }, endDate: { gte: acp.startDate } },
     orderBy: { startDate: "desc" },
     select: { id: true },
   });
-  const out: SquadSync = { teamsRead: 0, created: 0, added: 0, removed: 0, short: [], tooFew: [] };
+}
+
+/**
+ * Keep a rotation season's ACP squads in step with its Academy teams. A team
+ * planned for 8 gets two squads, A and B, even before anyone has signed up, so
+ * their matches can be booked first; players then land on the smaller squad as
+ * they join, and come off when they leave. Nobody already placed is moved, except
+ * off a squad that has been taken out of the league. Coaches follow the Academy
+ * team. Safe to run any time; `create: false` only updates teams already drawn.
+ */
+export async function syncSquads(acpSeasonId: string, actorId: string | null, { create = true } = {}): Promise<SquadSync | null> {
+  const acp = await prisma.season.findUnique({ where: { id: acpSeasonId }, include: { divisions: true } });
+  if (!acp) return null;
+  const academy = await academySeasonFor(acp);
+  const out: SquadSync = { teamsRead: 0, created: 0, added: 0, removed: 0, filling: [] };
   if (!academy) return out;
 
-  const parents = await prisma.team.findMany({
-    where: { seasonId: academy.id, origin: "PURE_ACADEMY", isTest: acp.isTest },
-    include: {
-      members: { include: { person: { select: { duprRating: true } } }, orderBy: { joinedAt: "asc" } },
-      assistantCoaches: true,
-      division: { select: { name: true } },
-    },
-    orderBy: { name: "asc" },
-  });
+  const [parents, allSquads] = await Promise.all([
+    prisma.team.findMany({
+      where: { seasonId: academy.id, origin: "PURE_ACADEMY", isTest: acp.isTest },
+      include: {
+        members: { include: { person: { select: { duprRating: true } } }, orderBy: { joinedAt: "asc" } },
+        assistantCoaches: true,
+        division: { select: { name: true } },
+      },
+      orderBy: { name: "asc" },
+    }),
+    prisma.team.findMany({
+      where: { seasonId: acp.id, origin: "ACP_SQUAD" },
+      include: { members: true, assistantCoaches: true, leagueEntries: { where: { seasonId: acp.id } } },
+      orderBy: [{ createdAt: "asc" }, { name: "asc" }],
+    }),
+  ]);
   out.teamsRead = parents.length;
   const divisionByName = new Map(acp.divisions.map((d) => [d.name, d.id]));
 
   for (const p of parents) {
     const roster = p.members.filter((m) => m.roleOnTeam !== "ASSISTANT").map((m) => ({ id: m.personId, role: m.roleOnTeam, rating: m.person.duprRating }));
     const roleOf = new Map(roster.map((r) => [r.id, r.role]));
-    if (roster.length < SQUAD_SIZE) out.tooFew.push(p.name);
-    else if (roster.length < SQUAD_SIZE * 2) out.short.push(p.name);
+    const planned = p.capacity && p.capacity > 0 ? p.capacity : ACADEMY_TEAM_SIZE;
+    if (roster.length < planned) out.filling.push(`${p.name} (${roster.length} of ${planned})`);
+    const squads = allSquads.filter((s) => s.parentTeamId === p.id);
 
-    const newSquad = async (letter: string, people: { id: string }[]) => {
-      const parts = {
-        club: p.club, market: p.market,
-        divisionCode: p.divisionCode ?? deriveDivisionCode(p.division?.name, p.levelBand),
-        color: [p.color, letter].filter(Boolean).join(" "),
-      };
-      const squad = await prisma.team.create({
-        data: {
-          ...parts, name: teamDisplayName(parts), seasonId: acp.id, origin: "ACP_SQUAD", parentTeamId: p.id, isTest: p.isTest,
-          divisionId: (p.division && divisionByName.get(p.division.name)) ?? null,
-          levelBand: p.levelBand, gender: p.gender, coachId: p.coachId, teamContactId: p.teamContactId, facilityId: p.facilityId,
-          members: { create: people.map((x) => ({ personId: x.id, roleOnTeam: roleOf.get(x.id) ?? "PLAYER" })) },
-          assistantCoaches: { create: p.assistantCoaches.map((a) => ({ coachId: a.coachId })) },
-          leagueEntries: { create: { seasonId: acp.id } },
-        },
-      });
-      out.created++;
-      await audit({ actorId, entityType: "Team", entityId: squad.id, action: "acp.squad.create", summary: `Created ${squad.name} from ${p.name} (${people.length} players)` });
-    };
-
-    const squads = await prisma.team.findMany({ where: { parentTeamId: p.id, seasonId: acp.id }, include: { members: true }, orderBy: { createdAt: "asc" } });
     if (!squads.length) {
-      const split = splitSquads(roster);
-      for (let i = 0; i < split.length; i++) await newSquad(["A", "B"][i], split[i]);
+      if (!create) continue;
+      const split = splitSquads(roster, squadsForCapacity(p.capacity));
+      for (let i = 0; i < split.length; i++) {
+        const parts = {
+          club: p.club, market: p.market,
+          divisionCode: p.divisionCode ?? deriveDivisionCode(p.division?.name, p.levelBand),
+          color: [p.color, "AB"[i]].filter(Boolean).join(" "),
+        };
+        const squad = await prisma.team.create({
+          data: {
+            ...parts, name: teamDisplayName(parts), seasonId: acp.id, origin: "ACP_SQUAD", parentTeamId: p.id, isTest: p.isTest,
+            divisionId: (p.division && divisionByName.get(p.division.name)) ?? null,
+            levelBand: p.levelBand, gender: p.gender, coachId: p.coachId, teamContactId: p.teamContactId, facilityId: p.facilityId,
+            members: { create: split[i].map((x) => ({ personId: x.id, roleOnTeam: x.role })) },
+            assistantCoaches: { create: p.assistantCoaches.map((a) => ({ coachId: a.coachId })) },
+            leagueEntries: { create: { seasonId: acp.id } },
+          },
+        });
+        out.created++;
+        await audit({ actorId, entityType: "Team", entityId: squad.id, action: "acp.squad.create", summary: `Created ${squad.name} from ${p.name} (${split[i].length} players)` });
+      }
       continue;
     }
 
-    // Already drawn — bring the squads back in line with the Academy roster.
-    const onSquad = new Set(squads.flatMap((s) => s.members.map((m) => m.personId)));
-    const gone = [...onSquad].filter((id) => !roleOf.has(id));
-    if (gone.length) {
-      const r = await prisma.teamMember.deleteMany({ where: { teamId: { in: squads.map((s) => s.id) }, personId: { in: gone } } });
-      out.removed += r.count;
+    // Coaches follow the Academy team. The venue is only filled in when blank: a
+    // squad may play its home matches somewhere other than where it practises.
+    const coaches = p.assistantCoaches.map((a) => a.coachId).sort().join();
+    for (const s of squads) {
+      if (s.coachId !== p.coachId || s.teamContactId !== p.teamContactId || (!s.facilityId && p.facilityId)) {
+        await prisma.team.update({ where: { id: s.id }, data: { coachId: p.coachId, teamContactId: p.teamContactId, facilityId: s.facilityId ?? p.facilityId } });
+      }
+      if (s.assistantCoaches.map((a) => a.coachId).sort().join() !== coaches) {
+        await prisma.teamCoach.deleteMany({ where: { teamId: s.id } });
+        await prisma.teamCoach.createMany({ data: p.assistantCoaches.map((a) => ({ teamId: s.id, coachId: a.coachId })), skipDuplicates: true });
+      }
     }
-    const missing = roster.filter((r) => !onSquad.has(r.id));
-    out.added += missing.length;
-    if (squads.length === 1 && roster.length >= SQUAD_SIZE * 2) {
-      const [a, b] = splitSquads(roster);
-      await prisma.teamMember.deleteMany({ where: { teamId: squads[0].id } });
-      await prisma.teamMember.createMany({ data: a.map((x) => ({ teamId: squads[0].id, personId: x.id, roleOnTeam: x.role })) });
-      await newSquad("B", b);
-      continue;
+
+    const active = squads.filter((s) => s.leagueEntries.length > 0);
+    if (!active.length) continue;
+    const known = new Set(squads.flatMap((s) => s.members.map((m) => m.personId)));
+    // Keep one place per rostered player, on a squad that's in the league.
+    const placed = new Set<string>();
+    const size = new Map(active.map((s) => [s.id, 0]));
+    const drop: string[] = [];
+    for (const s of squads) for (const m of s.members) {
+      if (!roleOf.has(m.personId)) { drop.push(m.id); out.removed++; continue; }
+      if (!size.has(s.id) || placed.has(m.personId)) { drop.push(m.id); continue; }
+      placed.add(m.personId);
+      size.set(s.id, size.get(s.id)! + 1);
     }
-    const size = new Map(squads.map((s) => [s.id, s.members.filter((m) => roleOf.has(m.personId)).length]));
-    for (const m of missing) {
-      const smallest = [...size].sort((x, y) => x[1] - y[1])[0][0];
+    if (drop.length) await prisma.teamMember.deleteMany({ where: { id: { in: drop } } });
+    for (const m of roster) {
+      if (placed.has(m.id)) continue;
+      const smallest = [...size].reduce((x, y) => (y[1] < x[1] ? y : x))[0];
       await prisma.teamMember.create({ data: { teamId: smallest, personId: m.id, roleOnTeam: m.role } });
       size.set(smallest, size.get(smallest)! + 1);
+      if (!known.has(m.id)) out.added++;
     }
   }
   return out;
+}
+
+/** Bring every upcoming rotation season's squads up to date. Runs on a timer, so
+ *  a player who signs up or moves team reaches the right ACP team by itself. */
+export async function syncAllSquads(): Promise<void> {
+  const seasons = await prisma.season.findMany({
+    where: { program: "ACP", matchFormat: "ROTATION", endDate: { gte: new Date() }, teams: { some: { origin: "ACP_SQUAD" } } },
+    select: { id: true },
+  });
+  for (const s of seasons) await syncSquads(s.id, null, { create: false });
+}
+
+/**
+ * Deal every Academy team's players into level A and B squads again. Players join
+ * in sign-up order, so this evens the squads out by rating once rosters are in.
+ * Skips a team as soon as either squad has a line-up in.
+ */
+export async function rebalanceSquads(acpSeasonId: string): Promise<{ balanced: number; locked: string[] }> {
+  const squads = await prisma.team.findMany({
+    where: { seasonId: acpSeasonId, origin: "ACP_SQUAD", leagueEntries: { some: { seasonId: acpSeasonId } } },
+    include: { members: { include: { person: { select: { duprRating: true } } } } },
+    orderBy: { name: "asc" },
+  });
+  const used = await prisma.fixture.findMany({
+    where: { seasonId: acpSeasonId, lines: { some: { OR: [{ homePlayer1Id: { not: null } }, { awayPlayer1Id: { not: null } }] } } },
+    select: { homeTeamId: true, awayTeamId: true, lines: { select: { homePlayer1Id: true, awayPlayer1Id: true } } },
+  });
+  const started = new Set(used.flatMap((f) => [f.lines.some((l) => l.homePlayer1Id) ? f.homeTeamId : null, f.lines.some((l) => l.awayPlayer1Id) ? f.awayTeamId : null]));
+  const res = { balanced: 0, locked: [] as string[] };
+  for (const parentId of new Set(squads.map((s) => s.parentTeamId))) {
+    const pair = squads.filter((s) => s.parentTeamId === parentId);
+    if (!parentId || pair.length !== 2) continue;
+    if (pair.some((s) => started.has(s.id))) { res.locked.push(...pair.map((s) => s.name)); continue; }
+    const split = splitSquads(pair.flatMap((s) => s.members.map((m) => ({ id: m.id, teamId: s.id, rating: m.person.duprRating }))), 2);
+    await prisma.$transaction(split.flatMap((list, i) => list.filter((m) => m.teamId !== pair[i].id).map((m) => prisma.teamMember.update({ where: { id: m.id }, data: { teamId: pair[i].id } }))));
+    res.balanced++;
+  }
+  return res;
 }
 
 export type RotationScheduleResult = {

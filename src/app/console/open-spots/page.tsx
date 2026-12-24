@@ -108,7 +108,10 @@ export default async function OpenSpotsAdminPage({
 
           <div className="flex items-center justify-between">
             <p className="text-xs text-slate-400">Target size defaults to {TEAM_CAP} if left blank. Spots left = target − current roster.</p>
-            <button className="btn-primary">Save</button>
+            <div className="flex flex-wrap justify-end gap-2">
+              {teams.length > 1 && <button name="all" value="on" className="btn-secondary">Open every team and save</button>}
+              <button className="btn-primary">Save</button>
+            </div>
           </div>
         </form>
       )}

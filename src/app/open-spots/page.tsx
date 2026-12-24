@@ -109,6 +109,26 @@ export default async function OpenSpotsPage({ searchParams }: { searchParams: Pr
                       {t.location && <div><dt className="inline font-medium text-slate-500">Where: </dt><dd className="inline">{t.location}</dd></div>}
                       <div><dt className="inline font-medium text-slate-500">Season fee: </dt><dd className="inline">{proration.prorated ? `${formatCents(proration.feeCents)} (prorated · ${proration.weeksRemaining} wks left)` : formatCents(feeCents)}</dd></div>
                     </dl>
+                    {(t.practices.length > 0 || t.matches.length > 0) && (
+                      <details className="mt-3 text-sm text-slate-600">
+                        <summary className="cursor-pointer font-medium text-brand-700">See all practice and match dates</summary>
+                        <div className="mt-2 space-y-3">
+                          {t.practices.length > 0 && (
+                            <div>
+                              <h4 className="font-medium text-slate-700">Practices</h4>
+                              <ul className="mt-1 space-y-0.5">{t.practices.map((d) => <li key={d}>{d}</li>)}</ul>
+                            </div>
+                          )}
+                          {t.matches.length > 1 && <p className="text-xs text-slate-500">League matches are played in two teams of four. You&apos;ll be placed on one of them.</p>}
+                          {t.matches.map((m) => (
+                            <div key={m.squad}>
+                              <h4 className="font-medium text-slate-700">Matches{t.matches.length > 1 ? ` · ${m.squad}` : ""}</h4>
+                              <ul className="mt-1 space-y-0.5">{m.dates.map((d) => <li key={d}>{d}</li>)}</ul>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )}
                     <div className="mt-auto pt-4">
                       {!t.full ? (
                         <Link href={`/register?team=${t.id}`} className="btn-primary w-full justify-center text-sm">Sign up for this team →</Link>
