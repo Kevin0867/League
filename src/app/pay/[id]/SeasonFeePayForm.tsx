@@ -7,6 +7,8 @@ import {
   garmentLabel,
   sizeLabel,
   apparelTaxCents,
+  taxLabel,
+  DEFAULT_APPAREL_TAX_BPS,
   type Garment,
   type SizeKey,
 } from "@/lib/domain/apparel";
@@ -67,6 +69,7 @@ export function SeasonFeePayForm({
   players = [],
   apparelOnly = false,
   itemIncluded = false,
+  taxBps = DEFAULT_APPAREL_TAX_BPS,
 }: {
   paymentId: string;
   seasonFeeCents: number;
@@ -83,6 +86,8 @@ export function SeasonFeePayForm({
   apparelOnly?: boolean;
   /** The season fee covers each player's first item. */
   itemIncluded?: boolean;
+  /** Apparel sales tax for this season. */
+  taxBps?: number;
 }) {
   const [lines, setLines] = useState<Line[]>([]);
   // Which plan the buyer picked — drives the card highlight so tapping either
@@ -97,8 +102,8 @@ export function SeasonFeePayForm({
   // Same pricing the server uses at checkout.
   const priced = new Map(priceCart(lines, shirtCents, tankCents, itemIncluded ? sections.map((s) => s.id ?? "solo") : []).map((p) => [p.line, p]));
   const apparelCents = [...priced.values()].reduce((s, p) => s + p.totalCents, 0);
-  // 8% sales tax on apparel only (never the season fee).
-  const taxCents = apparelTaxCents(apparelCents);
+  // Sales tax on apparel only (never the season fee).
+  const taxCents = apparelTaxCents(apparelCents, taxBps);
   const totalCents = (apparelOnly ? 0 : seasonFeeCents) + apparelCents + taxCents;
 
   const linesFor = (pid: string | null) => lines.filter((l) => (l.personId ?? null) === (pid ?? null));
@@ -177,7 +182,7 @@ export function SeasonFeePayForm({
         </div>
         {taxCents > 0 && (
           <div className="mt-1 flex items-center justify-between">
-            <dt className="text-slate-500">Sales tax (8% apparel)</dt>
+            <dt className="text-slate-500">Sales tax ({taxLabel(taxBps)} apparel)</dt>
             <dd className="text-slate-700">{formatCents(taxCents)}</dd>
           </div>
         )}

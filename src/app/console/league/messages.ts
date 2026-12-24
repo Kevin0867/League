@@ -13,6 +13,7 @@ export const MATCH_ERRORS: Record<string, string> = {
   noteam: "Pick a team.",
   sixgames: "Enter all six games.",
   badscore: "Check the scores.",
+  coachplayer: "Coaches can't play in ACP matches. Choose another player.",
   lineupfirst: "Submit your line-up before the scores.",
   lineuplocked: "Line-ups are locked once scores are in. Ask the office to change one.",
   fourplayers: "Pick a player for each of the four numbers.",

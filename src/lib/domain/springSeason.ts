@@ -13,7 +13,7 @@ export const SPRING_POINTS = [
   "Five regular-season home and away matches in Arizona Club Pickleball (ACP)",
   "ACP Team Championships for qualifying teams, March 29 – April 4",
   "Each full Academy team fields two four-player ACP teams",
-  "Official team uniform included with enrollment",
+  "Team T-shirt or tank top with every enrollment, chosen at checkout",
   "Youth: Elementary, Middle and High School",
   "Women's 3.0 & Under, 3.5, 4.0 and 4.5+ · Men's 3.5, 4.0 and 4.5+",
   "Scottsdale, Mesa, Gilbert, Phoenix, Peoria, Surprise and Anthem",

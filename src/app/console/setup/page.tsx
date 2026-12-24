@@ -14,6 +14,7 @@ import {
   EditableDivision,
 } from "./SetupForms";
 import { SPRING_2027, isRotation, leagueWeeks, practiceWeeks, seasonWeeks } from "@/lib/domain/seasonCalendar";
+import { taxLabel } from "@/lib/domain/apparel";
 import { getSeasonStats } from "@/lib/domain/seasonStats";
 
 export const dynamic = "force-dynamic";
@@ -36,6 +37,7 @@ const OK_MESSAGE: Record<string, string> = {
   setFee: "Season fee updated.",
   setReturningDiscount: "Returning-player discount updated.",
   uniform: "Saved. Checkout uses this from now on; orders already paid don't change.",
+  policy: "Saved. Checkout and cancellation notices use this from now on.",
   setApparel: "Team apparel prices updated.",
 };
 
@@ -46,6 +48,7 @@ const ERR_MESSAGE: Record<string, string> = {
   notfound: "Season not found.",
   hasregistrations: "Can't delete something that has registrations.",
   season: "A season is required.",
+  taxpct: "Enter a sales tax rate between 0 and 20%.",
   op: "Unknown action.",
 };
 
@@ -287,6 +290,33 @@ export default async function SetupPage({
                 <input type="hidden" name="seasonId" value={s.id} />
                 <input type="hidden" name="on" value={s.uniformIncluded ? "0" : "1"} />
                 <button className="btn-secondary text-sm">{s.uniformIncluded ? "Charge for it instead" : "Include one in the fee"}</button>
+              </form>
+            </div>
+          )}
+
+          {s.program === "PURE_ACADEMY" && (s.active || isRotation(s)) && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-3 ring-1 ring-slate-200">
+              <div className="text-sm">
+                <span className="text-slate-500">Shirt sales tax and make-ups</span>{" "}
+                <span className="font-semibold text-slate-800">{taxLabel(s.apparelTaxBps)} · {s.practiceMakeups ? "Cancelled practices are rescheduled" : "No make-up practices"}</span>
+                <span className="ml-1 text-xs text-slate-400">the season fee is never taxed</span>
+              </div>
+              <form method="POST" action="/api/console/setup" className="flex flex-wrap items-end gap-2">
+                <input type="hidden" name="ticket" value={ticket} />
+                <input type="hidden" name="op" value="setSeasonPolicy" />
+                <input type="hidden" name="seasonId" value={s.id} />
+                <div>
+                  <label htmlFor={`tax-${s.id}`} className="block text-xs font-medium text-slate-500">Shirt tax %</label>
+                  <input id={`tax-${s.id}`} name="taxPct" type="number" min={0} max={20} step="0.01" defaultValue={s.apparelTaxBps / 100} className="input w-24 py-1.5 text-sm" />
+                </div>
+                <div>
+                  <label htmlFor={`mk-${s.id}`} className="block text-xs font-medium text-slate-500">Cancelled practices</label>
+                  <select id={`mk-${s.id}`} name="makeups" defaultValue={s.practiceMakeups ? "1" : "0"} className="input py-1.5 text-sm">
+                    <option value="1">Rescheduled</option>
+                    <option value="0">Not made up</option>
+                  </select>
+                </div>
+                <button className="btn-secondary text-sm">Save</button>
               </form>
             </div>
           )}

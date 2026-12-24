@@ -281,11 +281,11 @@ export async function POST(req: Request) {
 
     const s = await prisma.session.findUnique({
       where: { id: sessionId },
-      include: { teams: { include: { team: true } } },
+      include: { teams: { include: { team: true } }, season: { select: { practiceMakeups: true } } },
     });
     if (!s) return back("?err=session");
 
-    const outcome = cancellationOutcome(s.type);
+    const outcome = cancellationOutcome(s.type, s.season.practiceMakeups);
     await prisma.session.update({
       where: { id: sessionId },
       data: { status: outcome.newStatus, cancelReason: reason },
@@ -317,7 +317,7 @@ export async function POST(req: Request) {
         triggerType: isPractice ? "PRACTICE_CANCELLED" : "SESSION_RESCHEDULED",
         subject: isPractice ? `Practice cancelled (${reasonLabel})` : `Match to be rescheduled (${reasonLabel})`,
         body: isPractice
-          ? `Your ${st.team.name} practice on ${formatDate(s.date)} is cancelled (${reasonLabel}). There is no make-up — your place on the team is unchanged.`
+          ? `Your ${st.team.name} practice on ${formatDate(s.date)} is cancelled (${reasonLabel}). ${outcome.reschedule ? "We'll reschedule it and send you the new date." : "There is no make-up — your place on the team is unchanged."}`
           : `Your ${st.team.name} fixture on ${formatDate(s.date)} will be rescheduled within 14 days (${reasonLabel}). Details to follow.`,
       });
     }

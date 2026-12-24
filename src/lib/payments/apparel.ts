@@ -1,6 +1,6 @@
 import "server-only";
 import { prisma } from "@/lib/db";
-import { normalizeCart, priceCart, garmentLabel, sizeLabel, apparelTaxCents, type CartLine } from "@/lib/domain/apparel";
+import { normalizeCart, priceCart, garmentLabel, sizeLabel, apparelTaxCents, taxLabel, DEFAULT_APPAREL_TAX_BPS, type CartLine } from "@/lib/domain/apparel";
 
 /** Current apparel prices (falls back to $25 each if no rate config exists). */
 export async function apparelPrices(): Promise<{ shirtCents: number; tankCents: number }> {
@@ -21,17 +21,29 @@ export async function apparelIncludedIn(payment: { category: string; seasonId: s
   return !!season?.uniformIncluded;
 }
 
+/** The apparel sales tax rate for a payment's season. */
+export async function apparelTaxBpsFor(seasonId: string | null | undefined): Promise<number> {
+  if (!seasonId) return DEFAULT_APPAREL_TAX_BPS;
+  const season = await prisma.season.findUnique({ where: { id: seasonId }, select: { apparelTaxBps: true } });
+  return season?.apparelTaxBps ?? DEFAULT_APPAREL_TAX_BPS;
+}
+
+async function taxBpsForPayment(paymentId: string): Promise<number> {
+  const p = await prisma.payment.findUnique({ where: { id: paymentId }, select: { seasonId: true } });
+  return apparelTaxBpsFor(p?.seasonId);
+}
+
 /** An apparel-only order — apparel IS the whole charge (no season fee line). */
 export function isApparelOnly(category: string): boolean {
   return category === "APPAREL";
 }
 
-/** Total for an apparel order (subtotal + 8% tax), in cents. Used to keep an
+/** Total for an apparel order (subtotal + sales tax), in cents. Used to keep an
  *  apparel-only payment's amountCents in sync with what Stripe will charge. */
 export async function apparelTotalCents(paymentId: string): Promise<number> {
-  const rows = await prisma.apparelOrderItem.findMany({ where: { paymentId } });
+  const [rows, taxBps] = await Promise.all([prisma.apparelOrderItem.findMany({ where: { paymentId } }), taxBpsForPayment(paymentId)]);
   const subtotal = rows.reduce((s, a) => s + a.unitPriceCents * a.quantity, 0);
-  return subtotal + apparelTaxCents(subtotal);
+  return subtotal + apparelTaxCents(subtotal, taxBps);
 }
 
 /**
@@ -84,17 +96,18 @@ export async function apparelLineItems(paymentId: string) {
       product_data: { name: `Team ${garmentLabel(a.garment)} — ${sizeLabel(a.size)}` },
     },
   }));
-  // 8% sales tax on apparel only — added as its own line so it's charged once
+  // Sales tax on apparel only — added as its own line so it's charged once
   // alongside the apparel (the season fee itself is never taxed).
   const apparelSubtotal = rows.reduce((s, a) => s + a.unitPriceCents * a.quantity, 0);
-  const taxCents = apparelTaxCents(apparelSubtotal);
+  const taxBps = await taxBpsForPayment(paymentId);
+  const taxCents = apparelTaxCents(apparelSubtotal, taxBps);
   if (taxCents > 0) {
     items.push({
       quantity: 1,
       price_data: {
         currency: "usd" as const,
         unit_amount: taxCents,
-        product_data: { name: "Sales tax (8% apparel)" },
+        product_data: { name: `Sales tax (${taxLabel(taxBps)} apparel)` },
       },
     });
   }

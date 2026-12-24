@@ -685,6 +685,8 @@ export async function POST(req: Request) {
       if (new Set(four).size !== 4) return back("?err=dupplayer");
       const onRoster = await prisma.teamMember.count({ where: { teamId, personId: { in: four } } });
       if (onRoster !== 4) return back("?err=notonroster");
+      // Coaches can't play in ACP matches, even when they fill in at practice.
+      if (await prisma.coach.count({ where: { personId: { in: four } } })) return back("?err=coachplayer");
       await writeRotationLineup(fixtureId, side, four);
       await audit({ actorId: actor.userId, entityType: "Fixture", entityId: fixtureId, action: "LINEUP", summary: `${side === "HOME" ? "Home" : "Away"} line-up set (players 1–4)` });
       revalidatePath(`/console/league/${fixtureId}`);

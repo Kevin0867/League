@@ -48,6 +48,7 @@ const ERRORS: Record<string, string> = {
   forfeited: "Forfeited fixtures are never submitted to DUPR.",
   sixgames: "Enter all six games.",
   badscore: "Check the scores.",
+  coachplayer: "Coaches can't play in ACP matches. Choose another player.",
   lineupfirst: "That team needs its line-up in before it can submit scores.",
   fourplayers: "Pick a player for each of the four numbers.",
   notonroster: "Every player must be on that team's roster.",

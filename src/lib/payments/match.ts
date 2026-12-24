@@ -4,7 +4,7 @@ import { apparelTotalCents } from "@/lib/payments/apparel";
 
 // Match a Stripe charge to the fee it paid, by payer email + amount — allowing
 // for the fact that ONE charge usually covers TWO things: the season fee AND
-// team apparel (plus 8% apparel tax). The fee Payment row stores only the fee
+// team apparel (plus apparel sales tax). The fee Payment row stores only the fee
 // amount, so a combined charge never equals it exactly; we also accept the
 // fee-plus-apparel total. Attribution then flows to the right areas on its own:
 // the fee row is marked paid, and its apparel (ApparelOrderItem tied to the same

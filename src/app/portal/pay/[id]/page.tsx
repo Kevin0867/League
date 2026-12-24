@@ -1,4 +1,4 @@
-import { apparelIncludedIn } from "@/lib/payments/apparel";
+import { apparelIncludedIn, apparelTaxBpsFor } from "@/lib/payments/apparel";
 import Link from "next/link";
 import { requireUser } from "@/lib/rbac";
 import { prisma } from "@/lib/db";
@@ -131,6 +131,7 @@ export default async function PayPage({
               extraFields={{ ticket, op: "startCheckout" }}
               players={apparelPlayers}
               itemIncluded={await apparelIncludedIn(payment)}
+              taxBps={await apparelTaxBpsFor(payment.seasonId)}
             />
           </div>
         ) : (

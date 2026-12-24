@@ -77,7 +77,7 @@ export async function syncSquads(acpSeasonId: string, actorId: string | null, { 
     prisma.team.findMany({
       where: { seasonId: academy.id, origin: "PURE_ACADEMY", isTest: acp.isTest },
       include: {
-        members: { include: { person: { select: { duprRating: true } } }, orderBy: { joinedAt: "asc" } },
+        members: { include: { person: { select: { duprRating: true, coach: { select: { id: true } } } } }, orderBy: { joinedAt: "asc" } },
         assistantCoaches: true,
         division: { select: { name: true } },
       },
@@ -93,7 +93,8 @@ export async function syncSquads(acpSeasonId: string, actorId: string | null, { 
   const divisionByName = new Map(acp.divisions.map((d) => [d.name, d.id]));
 
   for (const p of parents) {
-    const roster = p.members.filter((m) => m.roleOnTeam !== "ASSISTANT").map((m) => ({ id: m.personId, role: m.roleOnTeam, rating: m.person.duprRating }));
+    // A coach filling an Academy place never plays in ACP matches.
+    const roster = p.members.filter((m) => m.roleOnTeam !== "ASSISTANT" && !m.person.coach).map((m) => ({ id: m.personId, role: m.roleOnTeam, rating: m.person.duprRating }));
     const roleOf = new Map(roster.map((r) => [r.id, r.role]));
     const planned = p.capacity && p.capacity > 0 ? p.capacity : ACADEMY_TEAM_SIZE;
     if (roster.length < planned) out.filling.push(`${p.name} (${roster.length} of ${planned})`);
