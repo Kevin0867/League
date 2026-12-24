@@ -1340,6 +1340,12 @@ model Season {
   /// The season fee covers one team shirt or tank per player; extras are charged.
   uniformIncluded Boolean @default(false)
 
+  /// Sales tax on this season's team apparel, in hundredths of a percent.
+  apparelTaxBps Int @default(800)
+
+  /// Practices PURE cancels are rescheduled (Spring 2027 on). Off = no make-up.
+  practiceMakeups Boolean @default(false)
+
   /// Editable season arc. Auto-filled from the standard 12-week template the
   /// first time it's initialized, then editable per week (dates, focus,
   /// milestone). Null = show the standard template read-only.

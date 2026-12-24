@@ -67,6 +67,7 @@ export default async function SessionDetail({
       teams: { include: { team: { include: { members: { include: { person: { include: { guardian: true } } } }, assistantCoaches: { select: { coachId: true } } } } } },
       coaches: true,
       attendance: true,
+      season: { select: { practiceMakeups: true } },
     },
   });
   if (!s) notFound();
@@ -215,7 +216,7 @@ export default async function SessionDetail({
     }),
   );
   const active = s.status === "SCHEDULED" || s.status === "DELIVERED";
-  const outcome = cancellationOutcome(s.type);
+  const outcome = cancellationOutcome(s.type, s.season.practiceMakeups);
 
   return (
     <div className="space-y-6">
@@ -233,6 +234,11 @@ export default async function SessionDetail({
         </p>
         {s.cancelReason && (
           <p className="mt-1 text-sm text-rose-600">Reason: {s.cancelReason.toLowerCase().replace(/_/g, " ")}</p>
+        )}
+        {admin && s.status === "CANCELLED" && s.type === "PRACTICE" && outcome.reschedule && (
+          <p className="mt-2 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            Cancelled practices are rescheduled this season. If you haven&apos;t yet, open <Link href="/console/schedule" className="font-semibold underline">Schedule</Link> and use &ldquo;Add a practice&rdquo; to book the make-up.
+          </p>
         )}
         {/* Everything a coach does around a class in one place: check players in
             below, and jump to notes + a team message (homework) per team. */}

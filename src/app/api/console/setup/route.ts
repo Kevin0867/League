@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { actorFromForm } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { SPRING_2027, SPRING_2027_WEEKS, defaultMatchFormat, seasonWeeks } from "@/lib/domain/seasonCalendar";
+import { taxLabel } from "@/lib/domain/apparel";
 import { phoenixWindowStart, phoenixWindowEnd } from "@/lib/time";
 
 // Season setup mutations as native-form-POST route handlers with ticket auth.
@@ -13,6 +14,10 @@ import { phoenixWindowStart, phoenixWindowEnd } from "@/lib/time";
 export const dynamic = "force-dynamic";
 
 const SETUP_ROLES = ["ADMIN", "COO", "DIRECTOR"];
+
+// Spring 2027 Academy checkout: every player adds a shirt or tank on top of the
+// fee, taxed at 8.05%. Practices PURE cancels are rescheduled.
+const SPRING_CHECKOUT = { uniformIncluded: false, apparelTaxBps: 805, practiceMakeups: true };
 
 // Divisions published at purepickleball.com/academy. A band is named for its top
 // rating, so "3.5" is 3.0–3.5; the lowest band has no floor and 4.5+ no ceiling.
@@ -72,7 +77,7 @@ export async function POST(req: Request) {
         await prisma.season.updateMany({ where: { program, active: true }, data: { active: false } });
       }
       const season = await prisma.season.create({
-        data: { name, program, startDate, endDate, opensOn, closesOn, active, matchFormat: defaultMatchFormat(startDate), uniformIncluded: program === "PURE_ACADEMY" && defaultMatchFormat(startDate) === "ROTATION" },
+        data: { name, program, startDate, endDate, opensOn, closesOn, active, matchFormat: defaultMatchFormat(startDate), ...(program === "PURE_ACADEMY" && defaultMatchFormat(startDate) === "ROTATION" ? SPRING_CHECKOUT : {}) },
       });
       await audit({
         actorId: actor.userId,
@@ -101,7 +106,7 @@ export async function POST(req: Request) {
         const name = `${label} — ${SPRING_2027.name}`;
         const season = await prisma.season.create({
           data: {
-            name, program, startDate, endDate, active: false, matchFormat: "ROTATION", uniformIncluded: program === "PURE_ACADEMY",
+            name, program, startDate, endDate, active: false, matchFormat: "ROTATION", ...(program === "PURE_ACADEMY" ? SPRING_CHECKOUT : {}),
             calendar: SPRING_2027_WEEKS as unknown as Prisma.InputJsonValue,
             divisions: { create: SPRING_DIVISIONS },
           },
@@ -286,6 +291,20 @@ export async function POST(req: Request) {
       await prisma.season.update({ where: { id }, data: { uniformIncluded: on } });
       await audit({ actorId: actor.userId, entityType: "Season", entityId: id, action: "season.uniformIncluded", summary: `${season.name}: season fee ${on ? "now includes" : "no longer includes"} one shirt or tank` });
       return back("?ok=uniform");
+    }
+
+    // Sales tax on this season's apparel, and whether cancelled practices are made up.
+    case "setSeasonPolicy": {
+      const id = String(formData.get("seasonId") ?? "");
+      const pct = Number(String(formData.get("taxPct") ?? "").trim() || NaN);
+      if (!Number.isFinite(pct) || pct < 0 || pct > 20) return back("?err=taxpct");
+      const practiceMakeups = String(formData.get("makeups") ?? "") === "1";
+      const season = await prisma.season.findUnique({ where: { id } });
+      if (!season) return back("?err=notfound");
+      const apparelTaxBps = Math.round(pct * 100);
+      await prisma.season.update({ where: { id }, data: { apparelTaxBps, practiceMakeups } });
+      await audit({ actorId: actor.userId, entityType: "Season", entityId: id, action: "season.policy", summary: `${season.name}: apparel sales tax ${taxLabel(season.apparelTaxBps)} → ${taxLabel(apparelTaxBps)}; cancelled practices ${practiceMakeups ? "are rescheduled" : "are not made up"}` });
+      return back("?ok=policy");
     }
 
     // Flip "all new sign-ups go to the waitlist" on/off for a season, independent

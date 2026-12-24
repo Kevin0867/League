@@ -23,6 +23,7 @@ export function RegisterForm({
   preferredFacility = null,
   targetTeamId = null,
   waitlist = false,
+  practiceMakeups = false,
 }: {
   seasonId: string;
   locations: string[];
@@ -31,6 +32,8 @@ export function RegisterForm({
   preferredFacility?: { id: string; label: string } | null;
   targetTeamId?: string | null;
   waitlist?: boolean;
+  /** This season reschedules cancelled practices, so there's no no-make-up clause. */
+  practiceMakeups?: boolean;
 }) {
   const [state, action, pending] = useActionState<RegisterState, FormData>(registerAction, {});
   const [mode, setMode] = useState<Mode>("adult");
@@ -224,8 +227,7 @@ export function RegisterForm({
           <span>
             I have read, understand, and agree to the{" "}
             <strong>Acknowledgment of Risk, Waiver, and Release of Liability</strong>{" "}
-            above, and to the season terms including the{" "}
-            <strong>no make-up policy</strong>. If registering a minor, I certify I am
+            above, and to the season terms{practiceMakeups ? "" : <>{" "}including the{" "}<strong>no make-up policy</strong></>}. If registering a minor, I certify I am
             their parent or legal guardian and sign on their behalf.
           </span>
         </label>

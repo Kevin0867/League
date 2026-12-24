@@ -65,7 +65,7 @@ export type Receipt = {
   installments: { amountCents: number; date: string }[];
   apparel: { label: string; qty: number; amountCents: number }[];
   apparelTotalCents: number;
-  /** 8% sales tax on apparel only (0 when no apparel). */
+  /** Sales tax on apparel only (0 when no apparel). */
   apparelTaxCents: number;
   supportEmail: string;
   supportPhone: string;
@@ -107,7 +107,7 @@ export async function loadReceipt(paymentId: string): Promise<Receipt | null> {
     amountCents: a.unitPriceCents * a.quantity,
   }));
   const apparelTotalCents = apparel.reduce((s, a) => s + a.amountCents, 0);
-  const apparelTaxTotalCents = apparelTaxCents(apparelTotalCents);
+  const apparelTaxTotalCents = apparelTaxCents(apparelTotalCents, payment.season?.apparelTaxBps);
 
   const plan = payment.installmentPlan ? "INSTALLMENTS_3" : "UPFRONT";
   // Installments are anchored at registration (the payment record's creation),
@@ -197,7 +197,7 @@ export function receiptEmailHtml(r: Receipt): string {
       : ""}
     <tr><td style="padding:14px 22px">${money}</td></tr>
     ${r.apparelTotalCents > 0
-      ? `<tr><td style="padding:0 22px 8px"><p style="margin:0;font-size:13px;color:#475569">Team apparel (${formatCents(r.apparelTotalCents)}) is charged with today&rsquo;s payment. <strong>Grand total: ${formatCents(r.amountCents + r.apparelTotalCents)}</strong>.</p></td></tr>`
+      ? `<tr><td style="padding:0 22px 8px"><p style="margin:0;font-size:13px;color:#475569">Team apparel (${formatCents(r.apparelTotalCents)} plus ${formatCents(r.apparelTaxCents)} sales tax) is charged with today&rsquo;s payment. <strong>Grand total: ${formatCents(r.amountCents + r.apparelTotalCents + r.apparelTaxCents)}</strong>.</p></td></tr>`
       : ""}
     <tr><td style="padding:8px 22px 26px">
       <p style="margin:0;color:#64748b;font-size:13px">Any issues, please contact us at
@@ -225,6 +225,7 @@ export function receiptEmailText(r: Receipt): string {
       ? `Paid in full: ${formatCents(r.amountCents)}`
       : `Total: ${formatCents(r.amountCents)} in 3 payments — the first today, then 30 and 60 days later (charged automatically):\n` +
         r.installments.map((p, i) => `  ${i + 1}. ${p.date}${i === 0 ? " (today)" : ""} — ${formatCents(p.amountCents)}`).join("\n"),
+    ...(r.apparelTotalCents > 0 ? [`Team apparel: ${formatCents(r.apparelTotalCents)} plus ${formatCents(r.apparelTaxCents)} sales tax, charged with today's payment. Grand total: ${formatCents(r.amountCents + r.apparelTotalCents + r.apparelTaxCents)}`] : []),
     ``,
     `Any issues, please contact us at ${r.supportEmail}${r.supportPhone ? ` or ${r.supportPhone}` : ""}.`,
   ];

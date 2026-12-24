@@ -1,4 +1,4 @@
-import { apparelIncludedIn } from "@/lib/payments/apparel";
+import { apparelIncludedIn, apparelTaxBpsFor } from "@/lib/payments/apparel";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { can } from "@/lib/rbac";
@@ -100,9 +100,9 @@ export default async function PublicPayPage({
         ) : payment!.category === "CUSTOM" || payment!.category === "ACP_ENTRY" ? (
           <OneOffPayCard payment={payment!} title="Complete your payment" fallbackDesc="PURE Academy payment" canceled={canceled} err={err} />
         ) : payment!.category === "APPAREL" ? (
-          <ApparelOrderCard payment={payment!} canceled={canceled} err={err} shirtCents={shirtCents} tankCents={tankCents} players={players} testMode={testMode} />
+          <ApparelOrderCard payment={payment!} canceled={canceled} err={err} shirtCents={shirtCents} tankCents={tankCents} players={players} testMode={testMode} taxBps={await apparelTaxBpsFor(payment!.seasonId)} />
         ) : (
-          <PayCard payment={payment!} plan={plan} canceled={canceled} err={err} shirtCents={shirtCents} tankCents={tankCents} players={players} testMode={testMode} fee={fee!} itemIncluded={await apparelIncludedIn(payment!)} />
+          <PayCard payment={payment!} plan={plan} canceled={canceled} err={err} shirtCents={shirtCents} tankCents={tankCents} players={players} testMode={testMode} fee={fee!} itemIncluded={await apparelIncludedIn(payment!)} taxBps={await apparelTaxBpsFor(payment!.seasonId)} />
         )}
 
         <p className="mt-6 text-center text-xs text-slate-400">
@@ -224,6 +224,7 @@ function ApparelOrderCard({
   tankCents,
   players,
   testMode,
+  taxBps,
 }: {
   payment: { id: string; amountCents: number; description: string | null; party: { firstName: string } | null };
   canceled?: string;
@@ -232,6 +233,7 @@ function ApparelOrderCard({
   tankCents: number;
   players: { id: string; name: string }[];
   testMode: boolean;
+  taxBps: number;
 }) {
   const forWho = payment.party?.firstName ? ` for ${payment.party.firstName}` : "";
   return (
@@ -275,6 +277,7 @@ function ApparelOrderCard({
           installmentCount={0}
           players={players}
           apparelOnly
+          taxBps={taxBps}
           extraFields={testMode ? { test: "1" } : undefined}
         />
       </div>
@@ -293,6 +296,7 @@ function PayCard({
   testMode,
   fee,
   itemIncluded,
+  taxBps,
 }: {
   payment: { id: string; amountCents: number; description: string | null; party: { firstName: string } | null };
   plan?: string;
@@ -304,6 +308,7 @@ function PayCard({
   testMode: boolean;
   fee: FeeExplanation;
   itemIncluded: boolean;
+  taxBps: number;
 }) {
   const recommendInstall = plan === "installments";
   const forWho = payment.party?.firstName ? ` for ${payment.party.firstName}` : "";
@@ -368,6 +373,7 @@ function PayCard({
           installmentCount={INSTALLMENT_COUNT}
           players={players}
           itemIncluded={itemIncluded}
+          taxBps={taxBps}
           extraFields={testMode ? { test: "1" } : undefined}
         />
       </div>

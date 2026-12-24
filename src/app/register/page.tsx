@@ -222,6 +222,7 @@ export default async function RegisterPage({
           preferredFacility={preferredFacility ? { id: preferredFacility.id, label: facilityLabel ?? "" } : null}
           targetTeamId={targetTeam?.id ?? null}
           waitlist={showWaitlist}
+          practiceMakeups={season.practiceMakeups}
         />
       </div>
       <SiteFooter />

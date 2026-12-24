@@ -42,11 +42,17 @@ export function unitPriceCents(garment: string, shirtCents: number, tankCents: n
 
 /**
  * Sales tax applies to APPAREL only — never to the season fee, coaching, or
- * private/group lessons. 8% of the apparel subtotal, rounded to the cent.
+ * private/group lessons. The rate is kept per season (Season.apparelTaxBps, in
+ * hundredths of a percent) so an old receipt never changes; orders with no
+ * season use the default.
  */
-export const APPAREL_TAX_RATE = 0.08;
-export function apparelTaxCents(apparelSubtotalCents: number): number {
-  return Math.round(apparelSubtotalCents * APPAREL_TAX_RATE);
+export const DEFAULT_APPAREL_TAX_BPS = 800;
+export function apparelTaxCents(apparelSubtotalCents: number, taxBps: number = DEFAULT_APPAREL_TAX_BPS): number {
+  return Math.round((apparelSubtotalCents * taxBps) / 10_000);
+}
+/** 805 → "8.05%". */
+export function taxLabel(taxBps: number): string {
+  return `${taxBps / 100}%`;
 }
 
 export type CartLine = { garment: Garment; size: SizeKey; quantity: number; personId?: string | null };

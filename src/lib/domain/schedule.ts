@@ -82,12 +82,13 @@ export type CancellationOutcome = {
 
 /**
  * Cancellation handling by session type (§7):
- *  - Practice cancelled → CANCELLED, not rescheduled, no refund/credit, and no
- *    court fee payable at hourly sites.
+ *  - Practice cancelled → CANCELLED, no refund/credit, and no court fee payable at
+ *    hourly sites. In a season with make-ups (Spring 2027 on) staff then add the
+ *    make-up as its own practice; Fall 2026 has none.
  *  - League match / championship cancelled → RESCHEDULED, substitute block within
  *    14 days at the same rate.
  */
-export function cancellationOutcome(sessionType: string): CancellationOutcome {
+export function cancellationOutcome(sessionType: string, practiceMakeups = false): CancellationOutcome {
   if (sessionType === "LEAGUE_MATCH" || sessionType === "CHAMPIONSHIP") {
     return {
       newStatus: "RESCHEDULED",
@@ -96,6 +97,15 @@ export function cancellationOutcome(sessionType: string): CancellationOutcome {
       courtFeePayable: true,
       substituteWithinDays: 14,
       note: "League/championship cancellation must be rescheduled within 14 days at the same rate.",
+    };
+  }
+  if (practiceMakeups) {
+    return {
+      newStatus: "CANCELLED",
+      reschedule: true,
+      refund: false,
+      courtFeePayable: false,
+      note: "Practices are rescheduled this season. The team is told a new date will follow, so add the make-up practice next. No court fee at hourly sites for the cancelled one.",
     };
   }
   return {
