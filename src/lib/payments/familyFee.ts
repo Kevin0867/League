@@ -20,6 +20,27 @@ export function coveredIds(p: { coveredPersonIds: unknown; partyId: string | nul
 }
 
 /**
+ * A "returning" player has a registration in an EARLIER PURE Academy season than
+ * the one given — e.g. a Fall player enrolling for Spring. This is the basis for
+ * the returning-player season-fee discount (RateConfig.returningDiscountPct).
+ * Earlier is by the season's createdAt, so a future season never counts; test
+ * seasons are excluded.
+ */
+export async function isReturningPlayer(personId: string, currentSeasonId: string): Promise<boolean> {
+  const current = await prisma.season.findUnique({ where: { id: currentSeasonId }, select: { createdAt: true } });
+  if (!current) return false;
+  const prior = await prisma.registration.findFirst({
+    where: {
+      personId,
+      seasonId: { not: currentSeasonId },
+      season: { program: "PURE_ACADEMY", isTest: false, createdAt: { lt: current.createdAt } },
+    },
+    select: { id: true },
+  });
+  return !!prior;
+}
+
+/**
  * A season-fee description that names the player and (when placed) their team,
  * e.g. "Fall 2026 season fee — Ethan Berk · HS Elite". This is what a parent sees
  * on the invoice, the pay page, and every request/reminder email, so two invoices
@@ -94,9 +115,10 @@ export async function accruePlayerSeasonFee(opts: {
 }): Promise<AccrualResult> {
   const { playerId, seasonId, seasonName } = opts;
 
-  const [player, season] = await Promise.all([
+  const [player, season, rate] = await Promise.all([
     prisma.person.findUnique({ where: { id: playerId }, select: { guardianId: true, firstName: true, lastName: true } }),
     prisma.season.findUnique({ where: { id: seasonId }, select: { calendar: true } }),
+    prisma.rateConfig.findFirst({ orderBy: { createdAt: "desc" }, select: { returningDiscountPct: true } }),
   ]);
   const payerId = player?.guardianId ?? playerId;
   const playerName = player ? `${player.firstName} ${player.lastName}`.trim() : null;
@@ -105,7 +127,13 @@ export async function accruePlayerSeasonFee(opts: {
   // weeks that remain (full fee ÷ 12 × weeks left). The amount is fixed when the
   // invoice is created — a later resend reuses it, so the price never drifts. A
   // custom/discounted fee (prorate=false) is used exactly as given.
-  const feeCents = opts.prorate === false ? opts.feeCents : proratedSeasonFee(opts.feeCents, season?.calendar, new Date()).feeCents;
+  // Returning-player discount: a player with a prior PURE Academy season gets a
+  // percent off the full season fee before any mid-season proration. Never for
+  // an admin custom/discounted fee (prorate === false) — that amount is exact.
+  const discountPct = opts.prorate === false ? 0 : Math.max(0, Math.min(100, rate?.returningDiscountPct ?? 0));
+  const returning = discountPct > 0 ? await isReturningPlayer(playerId, seasonId) : false;
+  const baseFee = returning ? Math.round((opts.feeCents * (100 - discountPct)) / 100) : opts.feeCents;
+  const feeCents = opts.prorate === false ? opts.feeCents : proratedSeasonFee(baseFee, season?.calendar, new Date()).feeCents;
 
   // The player's team in this season (if placed) — named on the invoice.
   const membership = await prisma.teamMember.findFirst({
@@ -139,7 +167,7 @@ export async function accruePlayerSeasonFee(opts: {
       existing.status === "REQUESTED" &&
       !existing.installmentPlan &&
       coveredIds(existing).length <= 1 &&
-      existing.amountCents === opts.feeCents &&
+      existing.amountCents === baseFee &&
       feeCents < existing.amountCents;
     if (canReprice) update.amountCents = feeCents;
     if (Object.keys(update).length) {
@@ -252,5 +280,7 @@ export async function placementPayLink(
   const feeCents = rate?.seasonFeeCents ?? 49500;
   const res = await accruePlayerSeasonFee({ playerId: personId, seasonId, feeCents, seasonName: season?.name ?? "Season" });
   if (!res?.paymentId) return null;
-  return { payUrl: `${appUrl()}/pay/${res.paymentId}`, feeCents };
+  // Return the ACTUAL invoiced amount (after any returning-player discount /
+  // proration), so placement + welcome emails never quote the full fee.
+  return { payUrl: `${appUrl()}/pay/${res.paymentId}`, feeCents: res.amountCents };
 }

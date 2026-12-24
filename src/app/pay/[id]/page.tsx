@@ -4,7 +4,7 @@ import { can } from "@/lib/rbac";
 import { formatCents } from "@/lib/money";
 import { ACADEMY_LOGO, PADEL_LOGO, splitInstallments, INSTALLMENT_COUNT, SUPPORT_ADDRESS, installmentChargeDates } from "@/lib/payments/receipt";
 import { SeasonFeePayForm } from "./SeasonFeePayForm";
-import { refreshSeasonFeeDescription } from "@/lib/payments/familyFee";
+import { refreshSeasonFeeDescription, isReturningPlayer } from "@/lib/payments/familyFee";
 import { feeStateOf } from "@/lib/domain/feeStatus";
 import { formatStamp } from "@/lib/time";
 
@@ -62,6 +62,14 @@ export default async function PublicPayPage({
       }))
     : [];
 
+  // Returning-player discount for THIS season-fee invoice's player — so the card
+  // shows "returning discount" rather than mislabeling the lower amount as a
+  // mid-season proration.
+  const returningDiscountPct =
+    payment && payment.category === "PLAYER_FEE" && coveredIds.length === 1 && payment.seasonId && (rate?.returningDiscountPct ?? 0) > 0
+      ? (await isReturningPlayer(coveredIds[0], payment.seasonId)) ? (rate?.returningDiscountPct ?? 0) : 0
+      : 0;
+
   const invalid = !payment || payment.direction !== "IN";
 
   return (
@@ -98,7 +106,7 @@ export default async function PublicPayPage({
         ) : payment!.category === "APPAREL" ? (
           <ApparelOrderCard payment={payment!} canceled={canceled} err={err} shirtCents={shirtCents} tankCents={tankCents} players={players} testMode={testMode} />
         ) : (
-          <PayCard payment={payment!} plan={plan} canceled={canceled} err={err} shirtCents={shirtCents} tankCents={tankCents} players={players} testMode={testMode} fullFeeCents={rate?.seasonFeeCents ?? 49500} />
+          <PayCard payment={payment!} plan={plan} canceled={canceled} err={err} shirtCents={shirtCents} tankCents={tankCents} players={players} testMode={testMode} fullFeeCents={rate?.seasonFeeCents ?? 49500} returningPct={returningDiscountPct} />
         )}
 
         <p className="mt-6 text-center text-xs text-slate-400">
@@ -288,6 +296,7 @@ function PayCard({
   players,
   testMode,
   fullFeeCents,
+  returningPct,
 }: {
   payment: { id: string; amountCents: number; description: string | null; party: { firstName: string } | null };
   plan?: string;
@@ -298,18 +307,27 @@ function PayCard({
   players: { id: string; name: string }[];
   testMode: boolean;
   fullFeeCents: number;
+  returningPct: number;
 }) {
   const recommendInstall = plan === "installments";
   const forWho = payment.party?.firstName ? ` for ${payment.party.firstName}` : "";
-  const isProrated = payment.amountCents < fullFeeCents;
+  // A returning player's full-season fee is already the discounted base; only an
+  // amount below THAT is a mid-season proration.
+  const discountedFull = returningPct > 0 ? Math.round((fullFeeCents * (100 - returningPct)) / 100) : fullFeeCents;
+  const isProrated = payment.amountCents < discountedFull;
 
   return (
     <div className="card">
       <h1 className="text-2xl font-bold text-slate-900">Pay your season fee{forWho}</h1>
       <p className="mt-1 text-sm text-slate-500">{payment.description ?? "PURE Academy season fee"}</p>
+      {returningPct > 0 && (
+        <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+          <strong>Returning-player discount applied</strong> — {returningPct}% off the season fee for playing last season ({formatCents(discountedFull)} instead of {formatCents(fullFeeCents)}).
+        </p>
+      )}
       {isProrated && (
         <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
-          Your season fee has been <strong>prorated for a mid-season start</strong> — you&apos;re only charged for the weeks remaining ({formatCents(payment.amountCents)} instead of {formatCents(fullFeeCents)}).
+          Your season fee has been <strong>prorated for a mid-season start</strong> — you&apos;re only charged for the weeks remaining ({formatCents(payment.amountCents)} instead of {formatCents(discountedFull)}).
         </p>
       )}
 

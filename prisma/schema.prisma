@@ -1217,6 +1217,10 @@ model RateConfig {
   seasonId          String?
   /// Player season fee (§8) — default $495
   seasonFeeCents    Int      @default(49500)
+  /// Percent off the season fee for a returning player (one who has a prior
+  /// PURE_ACADEMY season registration). 0 = off. Applied automatically when the
+  /// season fee is accrued; never applied to ACP entries or admin custom fees.
+  returningDiscountPct Int   @default(0)
   /// Coach per-session pay (§9) — default $100, $1,200 across 12 sessions
   coachPerSessionCents Int   @default(10000)
   assistantPct      Float    @default(0.5)
