@@ -1,4 +1,5 @@
 import "server-only";
+import { redactFullNames } from "@/lib/domain/publicPlayer";
 import { prisma } from "@/lib/db";
 import { isAdmin } from "@/lib/rbac";
 import type { Role } from "@/lib/enums";
@@ -112,13 +113,19 @@ export async function listAllTeamPhotos(limit = 400): Promise<AdminGalleryItem[]
   }));
 }
 
-/** Items a team has published to its public page. */
+const ROSTER_NAMES = { members: { select: { person: { select: { firstName: true, lastName: true } } } } } as const;
+
+/** Items a team has published to its public page. Captions are name-shortened. */
 export async function listTeamPagePhotos(teamId: string): Promise<TeamPhotoItem[]> {
-  return prisma.teamPhoto.findMany({
+  const rows = await prisma.teamPhoto.findMany({
     where: { teamId, onTeamPage: true },
     orderBy: { createdAt: "desc" },
-    select: { id: true, url: true, type: true, caption: true, uploaderId: true, uploaderName: true, onWebsite: true, onTeamPage: true, createdAt: true },
+    select: {
+      id: true, url: true, type: true, caption: true, uploaderId: true, uploaderName: true,
+      onWebsite: true, onTeamPage: true, createdAt: true, team: { select: ROSTER_NAMES },
+    },
   });
+  return rows.map(({ team, ...r }) => ({ ...r, caption: redactFullNames(r.caption, team?.members.map((m) => m.person) ?? []) }));
 }
 
 export type GalleryItem = TeamPhotoItem & { teamName: string; teamSlug: string | null };
@@ -134,11 +141,11 @@ export async function listWebsiteGallery(limit = 200): Promise<GalleryItem[]> {
     select: {
       id: true, url: true, type: true, caption: true, uploaderId: true, uploaderName: true,
       onWebsite: true, onTeamPage: true, createdAt: true,
-      team: { select: { name: true, club: true, market: true, divisionCode: true, color: true, published: true } },
+      team: { select: { name: true, club: true, market: true, divisionCode: true, color: true, published: true, ...ROSTER_NAMES } },
     },
   });
   return rows.map((r) => ({
-    id: r.id, url: r.url, type: r.type, caption: r.caption, uploaderId: r.uploaderId, uploaderName: r.uploaderName,
+    id: r.id, url: r.url, type: r.type, caption: redactFullNames(r.caption, r.team?.members.map((m) => m.person) ?? []), uploaderId: r.uploaderId, uploaderName: r.uploaderName,
     onWebsite: r.onWebsite, onTeamPage: r.onTeamPage, createdAt: r.createdAt,
     teamName: r.team ? teamDisplayName(r.team) : "PURE Academy",
     teamSlug: r.team && r.team.published && (r.team.club ?? "PURE") === "PURE" ? teamSlug(r.team) : null,

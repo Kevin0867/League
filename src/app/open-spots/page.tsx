@@ -19,8 +19,8 @@ export const metadata: Metadata = {
 export default async function OpenSpotsPage({ searchParams }: { searchParams: Promise<{ subok?: string; suberr?: string; wlok?: string; wlerr?: string }> }) {
   const sp = await searchParams;
   const season =
-    (await prisma.season.findFirst({ where: { active: true, program: "PURE_ACADEMY" }, select: { id: true, calendar: true } })) ??
-    (await prisma.season.findFirst({ where: { active: true }, select: { id: true, calendar: true } }));
+    (await prisma.season.findFirst({ where: { active: true, program: "PURE_ACADEMY" }, select: { id: true, calendar: true, startDate: true, endDate: true } })) ??
+    (await prisma.season.findFirst({ where: { active: true }, select: { id: true, calendar: true, startDate: true, endDate: true } }));
 
   const [teams, subs, copy, rate] = await Promise.all([
     season ? listOpenSpotTeams(season.id) : Promise.resolve([]),
@@ -29,7 +29,7 @@ export default async function OpenSpotsPage({ searchParams }: { searchParams: Pr
     prisma.rateConfig.findFirst({ orderBy: { createdAt: "desc" }, select: { seasonFeeCents: true } }),
   ]);
   const feeCents = rate?.seasonFeeCents ?? 49500;
-  const proration = proratedSeasonFee(feeCents, season?.calendar ?? null, new Date());
+  const proration = proratedSeasonFee(feeCents, season, new Date());
 
   const SUB_ERR: Record<string, string> = {
     full: "Sorry — that spot was just taken. Please pick another practice.",

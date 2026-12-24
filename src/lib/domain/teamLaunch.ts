@@ -62,7 +62,7 @@ export async function sendTeamLaunch(opts: { personId: string; seasonId: string;
     locationAddress: team?.facility?.exactAddress ?? team?.facility?.generalArea ?? null,
     practiceWhen,
     payUrl: payUrl ?? `${appUrl()}/portal`,
-    feeCents,
+    feeCents: res?.amountCents ?? feeCents,
     waiverUrl,
   });
   const smsBody = `PURE Academy — welcome${team ? ` to ${team.name}` : ""}! ${team ? `Practices: ${practiceWhen}. ` : ""}${payUrl ? `Pick your team apparel & pay the season fee here: ${payUrl} ` : ""}Full details + your waiver are in your email.`;

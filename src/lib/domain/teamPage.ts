@@ -199,7 +199,8 @@ export async function getTeamPageData(slug: string): Promise<TeamPageData | null
   const coachName = team.coach
     ? `${team.coach.person.firstName} ${team.coach.person.lastName}`
     : team.teamContact
-    ? `${team.teamContact.firstName} ${team.teamContact.lastName}`
+    ? // An outside team's contact is usually a player-captain, so the player rule applies.
+      publicPlayerName(team.teamContact)
     : null;
 
   return {

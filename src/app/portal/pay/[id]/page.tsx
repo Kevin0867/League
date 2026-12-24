@@ -5,7 +5,7 @@ import { mintConsoleTicket } from "@/lib/auth";
 import { formatCents } from "@/lib/money";
 import { ACADEMY_LOGO, PADEL_LOGO, splitInstallments, INSTALLMENT_COUNT } from "@/lib/payments/receipt";
 import { SeasonFeePayForm } from "@/app/pay/[id]/SeasonFeePayForm";
-import { refreshSeasonFeeDescription } from "@/lib/payments/familyFee";
+import { refreshSeasonFeeDescription, explainSeasonFee } from "@/lib/payments/familyFee";
 
 export const dynamic = "force-dynamic";
 
@@ -73,6 +73,7 @@ export default async function PayPage({
   const rate = await prisma.rateConfig.findFirst({ orderBy: { createdAt: "desc" } });
   const shirtCents = rate?.shirtPriceCents ?? 2500;
   const tankCents = rate?.tankPriceCents ?? 2500;
+  const fee = await explainSeasonFee(payment, rate?.seasonFeeCents ?? 49500);
   const needsApparel = payment.category === "PLAYER_FEE";
   const coveredIds = Array.isArray(payment.coveredPersonIds)
     ? (payment.coveredPersonIds as string[])
@@ -99,9 +100,14 @@ export default async function PayPage({
       <div className="card">
         <h1 className="text-2xl font-bold text-slate-900">Pay your season fee</h1>
         <p className="mt-1 text-sm text-slate-500">{payment.description ?? "PURE Academy season fee"}</p>
-        {payment.amountCents < (rate?.seasonFeeCents ?? 49500) && (
+        {fee.discountPct > 0 && (
           <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
-            Your season fee is <strong>prorated for a mid-season start</strong> — only the weeks remaining ({formatCents(payment.amountCents)} instead of {formatCents(rate?.seasonFeeCents ?? 49500)}).
+            <strong>Returning-player discount applied</strong> — {fee.discountPct}% off the season fee for playing with us before ({formatCents(fee.baseCents)} instead of {formatCents(fee.fullCents)}).
+          </p>
+        )}
+        {fee.prorated && (
+          <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+            Your season fee is <strong>prorated for a mid-season start</strong> — only the weeks remaining ({formatCents(payment.amountCents)} instead of {formatCents(fee.baseCents)}).
           </p>
         )}
 
