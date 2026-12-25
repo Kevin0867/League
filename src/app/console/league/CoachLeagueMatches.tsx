@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
-import { fixtureWhen } from "@/lib/time";
+import { fixtureWhen, formatDateTime12, phoenixTodayInput } from "@/lib/time";
+import { CONFIRM_HOURS, confirmBy } from "@/lib/domain/scoreConfirm";
 import { StatusBadge } from "@/components/StatusBadge";
 import { leagueWeekText } from "@/lib/domain/seasonCalendar";
 import { matchTypeConfig, lineLabel, isCountingLine } from "@/lib/domain/matchType";
@@ -7,7 +8,6 @@ import { scoringFormatOf, maxGames, describeScoring } from "@/lib/domain/scoring
 import { lineTitle } from "@/lib/domain/lineCategory";
 import { ROTATION_TYPE, rotationLineup } from "@/lib/domain/rotation";
 import { publicPlayerName } from "@/lib/domain/publicPlayer";
-import { phoenixTodayInput } from "@/lib/time";
 import { matchTeamIdsForPerson } from "@/lib/domain/rotationMatch";
 import { RotationLineupForm } from "@/components/RotationLineupForm";
 import { RotationScoreFields } from "@/components/RotationScoreFields";
@@ -66,7 +66,7 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
             <li>Partners change every round. Once both line-ups are in, each game below shows who plays whom, on which court.</li>
             <li>Play three rounds on two courts: six games to 11, win by 2, side-out scoring.</li>
             <li>One player from either team enters all six scores.</li>
-            <li>Someone on the other team accepts them, or disputes them if something is wrong. The result counts once it&apos;s accepted.</li>
+            <li>Someone on the other team accepts them, or disputes them if something is wrong. The result counts once it&apos;s accepted, or after {CONFIRM_HOURS} hours if nobody answers.</li>
           </ol>
           <p className="mt-3 text-sm text-slate-500">Short a player, or the other team didn&apos;t show? Contact the office at <a href="mailto:team@purepickleball.com" className="text-brand-700 underline">team@purepickleball.com</a>.</p>
         </details>
@@ -89,6 +89,7 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
             // Families see the other team as first name and last initial only.
             if (portal) for (const t of [f.homeTeam, f.awayTeam]) if (t && !myTeamIds.has(t.id)) for (const m of t.members) names.set(m.personId, publicPlayerName(m.person));
             const avail = new Map(f.confirmations.map((c) => [c.personId, c.status]));
+            const deadline = rotation && f.scoreProposedAt ? `on ${formatDateTime12(confirmBy(f.scoreProposedAt))}` : null;
             const upcoming = f.scheduledAt.toISOString().slice(0, 10) > today;
             const pair = (a: string | null, b: string | null) => [a, b].map((x) => (x ? names.get(x) : null)).filter(Boolean).join(" & ") || null;
             const iAmHome = myTeamId === f.homeTeamId;
@@ -150,12 +151,12 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
                   <ScoreReadout scoreLines={scoreLines} homeName={homeName} awayName={awayName} />
                 ) : proposedByMe ? (
                   <div className="rounded-lg bg-amber-50 px-3 py-3 text-sm text-amber-900">
-                    You submitted these scores — waiting for <span className="font-medium">{oppName}</span> to accept.
+                    You submitted these scores — waiting for <span className="font-medium">{oppName}</span> to accept.{deadline && <> If nobody disputes them, they become final {deadline}.</>}
                     <ScoreReadout scoreLines={scoreLines} homeName={homeName} awayName={awayName} className="mt-2" />
                   </div>
                 ) : proposedByOpp ? (
                   <div className="space-y-3">
-                    <p className="text-sm text-slate-600"><span className="font-medium">{oppName}</span> entered these scores. Accept them to make the result final, or dispute if they&apos;re wrong.</p>
+                    <p className="text-sm text-slate-600"><span className="font-medium">{oppName}</span> entered these scores. Accept them to make the result final, or dispute if they&apos;re wrong.{deadline && <> If nobody answers, they become final {deadline}.</>}</p>
                     <ScoreReadout scoreLines={scoreLines} homeName={homeName} awayName={awayName} />
                     <div className="flex flex-wrap gap-2">
                       <form method="POST" action="/api/console/league">
@@ -191,6 +192,7 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
                     disputed={f.scoreStatus === "DISPUTED"}
                     returnTo={returnTo}
                     rotation={rotation}
+                    locked={rotation && upcoming}
                     as={mine.length > 1 ? mine.map((id) => ({ id, name: id === f.homeTeamId ? homeName : awayName })) : []}
                   />
                   </ScoreEntry>
@@ -250,7 +252,7 @@ function ScoreReadout({
 // Coach score-entry sheet — home score first (left). Submits as a proposal; the
 // server forces the acting team, so a coach can only report their own match.
 function CoachScoreForm({
-  fixtureId, ticket, scoreLines, gameNums, homeName, awayName, disputed, returnTo, rotation, as,
+  fixtureId, ticket, scoreLines, gameNums, homeName, awayName, disputed, returnTo, rotation, locked, as,
 }: {
   fixtureId: string;
   ticket: string;
@@ -261,6 +263,8 @@ function CoachScoreForm({
   disputed: boolean;
   returnTo: string;
   rotation: boolean;
+  /** Not match day yet: show the games, but nothing to submit. */
+  locked: boolean;
   /** Both teams, when this person runs both sides and must say which is reporting. */
   as: { id: string; name: string }[];
 }) {
@@ -311,7 +315,7 @@ function CoachScoreForm({
           </div>
         ))}
       </div></>}
-      <button className="btn-primary text-sm">Submit our scores</button>
+      {locked ? <p className="text-sm text-slate-500">You can enter scores from the day of the match.</p> : <button className="btn-primary text-sm">Submit our scores</button>}
     </form>
   );
 }
