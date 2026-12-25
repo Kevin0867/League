@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
+import { finalizeUnansweredScores } from "@/lib/domain/scoreConfirm";
 import { syncAllSquads } from "@/lib/domain/rotationMatch";
 import { advanceAllWaitlists } from "@/lib/domain/teamWaitlist";
 
@@ -18,5 +20,8 @@ export async function GET(req: Request) {
   // Rosters may have changed since the last run; keep the 4-player ACP teams level
   // with them. Never let a problem here fail the waitlist run.
   await syncAllSquads().catch((e) => console.error("syncAllSquads failed", e));
-  return NextResponse.json({ ok: true, teams });
+  // Scores nobody answered in 48 hours become final.
+  const finalized = await finalizeUnansweredScores().catch((e) => { console.error("finalizeUnansweredScores failed", e); return 0; });
+  if (finalized) revalidatePath("/standings");
+  return NextResponse.json({ ok: true, teams, finalized });
 }

@@ -19,6 +19,7 @@ export const MATCH_ERRORS: Record<string, string> = {
   fourplayers: "Pick a player for each of the four numbers.",
   dupplayer: "A player can hold only one number.",
   notonroster: "Every player must be on that team's roster.",
+  tooearly: "Scores can be entered from the day of the match.",
   final: "That result is final. Ask the office to change it.",
   answerfirst: "The other team has already entered scores — accept or dispute those.",
   noproposal: "There are no pending scores to accept or dispute.",

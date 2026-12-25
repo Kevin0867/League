@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { fixtureWhen, formatDate } from "@/lib/time";
+import { fixtureWhen, formatDate, phoenixTodayInput } from "@/lib/time";
+import { CONFIRM_HOURS, finalizeProposedScores } from "@/lib/domain/scoreConfirm";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { actorFromForm } from "@/lib/auth";
@@ -716,6 +717,9 @@ export async function POST(req: Request) {
       // A rotation match is six finished games to 11, win by 2 — all or nothing,
       // because standings compare total games. Checked before anything is saved.
       if (fixture.matchType === ROTATION_TYPE) {
+        // Unanswered scores become final by themselves, so a team can't enter any
+        // before the day the match is played.
+        if (proposal && fixture.scheduledAt.toISOString().slice(0, 10) > phoenixTodayInput()) return back("?err=tooearly");
         for (const slot of ROTATION_SLOTS) {
           const raw = [formData.get(`l${slot.line}_g1_h`), formData.get(`l${slot.line}_g1_a`)].map((v) => String(v ?? "").trim());
           if (raw.some((v) => v === "")) return back("?err=sixgames");
@@ -784,7 +788,7 @@ export async function POST(req: Request) {
             audienceType: "TEAM", audienceRef: opponentId,
             channels: ["IN_APP", "EMAIL"], triggerType: "MATCH_NOTICE",
             subject: "Scores submitted — please review",
-            body: `${proposingName ?? "The other team"} submitted scores for your match on ${formatDate(fixture.scheduledAt)}. Please review and accept, or flag a dispute.${fixture.matchType === ROTATION_TYPE ? ` Open Matches in your portal: ${appUrl()}/portal/matches` : ""}`,
+            body: `${proposingName ?? "The other team"} submitted scores for your match on ${formatDate(fixture.scheduledAt)}. Please review and accept, or flag a dispute.${fixture.matchType === ROTATION_TYPE ? ` If nobody answers within ${CONFIRM_HOURS} hours, the result becomes final. Open Matches in your portal: ${appUrl()}/portal/matches` : ""}`,
           });
         }
         await audit({ actorId: actor.userId, entityType: "Fixture", entityId: fixtureId, action: "SCORE_PROPOSED", summary: `Scores proposed by ${proposingName ?? "a team"} — awaiting acceptance` });
@@ -816,28 +820,9 @@ export async function POST(req: Request) {
     // The opposing team (or an admin on their behalf) accepts proposed scores.
     // The match becomes final and enters the standings; DUPR is queued.
     case "acceptScores": {
-      const fixture = await prisma.fixture.findUnique({ where: { id: fixtureId }, include: { homeTeam: true, awayTeam: true } });
+      const fixture = await prisma.fixture.findUnique({ where: { id: fixtureId }, select: { scoreStatus: true } });
       if (!fixture) return back("?err=nofixture");
-      if (fixture.scoreStatus !== "PROPOSED") return back("?err=noproposal");
-      await prisma.fixture.update({
-        where: { id: fixtureId },
-        data: { status: "COMPLETED", scoreStatus: "ACCEPTED", scoreAcceptedAt: new Date(), scoreNote: null },
-      });
-      await prisma.duprSubmission.upsert({
-        where: { fixtureId },
-        create: { fixtureId, status: "PENDING" },
-        update: { status: "PENDING", lastError: null },
-      });
-      // Confirm to both teams that the result is final.
-      for (const teamId of [fixture.homeTeamId, fixture.awayTeamId].filter(Boolean) as string[]) {
-        await dispatchMessage({
-          senderId: noticeSender, seasonId: fixture.seasonId,
-          audienceType: "TEAM", audienceRef: teamId,
-          channels: ["IN_APP"], triggerType: "MATCH_NOTICE",
-          subject: "Match result confirmed",
-          body: `Both teams have agreed the scores for the match on ${formatDate(fixture.scheduledAt)}. The result is now final and on the leaderboard.`,
-        });
-      }
+      if (fixture.scoreStatus !== "PROPOSED" || !(await finalizeProposedScores(fixtureId, { senderId: noticeSender }))) return back("?err=noproposal");
       await audit({ actorId: actor.userId, entityType: "Fixture", entityId: fixtureId, action: "SCORE_ACCEPTED", summary: "Proposed scores accepted; match completed" });
       revalidatePath(`/console/league/${fixtureId}`);
       revalidatePath("/standings");
