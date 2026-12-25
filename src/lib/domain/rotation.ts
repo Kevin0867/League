@@ -82,14 +82,17 @@ export function splitSquads<T extends { rating: number | null }>(players: T[], c
   return [ranked.slice(0, SQUAD_SIZE), ranked.slice(SQUAD_SIZE)];
 }
 
-/// How many completed matches each player has appeared in for a team.
+/// How many matches each player has toward championship eligibility for a team:
+/// the completed ones they appeared in, plus any the other team forfeited when they
+/// were in the line-up, ready to play.
 export function matchesPlayedByPlayer(
   teamId: string,
-  fixtures: { status: string; homeTeamId: string | null; awayTeamId: string | null; lines: LinePlayers[] }[],
+  fixtures: { status: string; forfeitedById?: string | null; homeTeamId: string | null; awayTeamId: string | null; lines: LinePlayers[] }[],
 ): Map<string, number> {
   const out = new Map<string, number>();
   for (const f of fixtures) {
-    if (f.status !== "COMPLETED") continue;
+    const ready = f.status === "FORFEITED" && !!f.forfeitedById && f.forfeitedById !== teamId;
+    if (f.status !== "COMPLETED" && !ready) continue;
     const side = f.homeTeamId === teamId ? "HOME" : f.awayTeamId === teamId ? "AWAY" : null;
     if (!side) continue;
     const played = new Set<string>();

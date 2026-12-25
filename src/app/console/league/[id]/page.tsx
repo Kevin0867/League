@@ -246,6 +246,17 @@ export default async function FixtureDetail({
 
       {/* Line-ups — one form for both teams. Each team is saved independently, so
           submitting leaves the other team's line-up exactly as it was. */}
+      {rotation && forfeited && fixture.forfeitedById && (homeId === fixture.forfeitedById ? awayId : homeId) && (
+        <div className="card space-y-3">
+          <div>
+            <h2 className="font-semibold text-slate-900">Who was ready to play</h2>
+            <p className="mt-0.5 text-sm text-slate-500">These four get credit for this match toward the championships. Add them if the captain hadn&apos;t submitted a line-up.</p>
+          </div>
+          {homeId === fixture.forfeitedById
+            ? <RotationLineupForm ticket={ticket} fixtureId={fixture.id} teamId={awayId!} teamName={awayName} sideLabel="Away" roster={awayRoster} current={rotationLineup(fixture.lines, "AWAY")} />
+            : <RotationLineupForm ticket={ticket} fixtureId={fixture.id} teamId={homeId!} teamName={homeName} sideLabel="Home" roster={homeRoster} current={rotationLineup(fixture.lines, "HOME")} />}
+        </div>
+      )}
       {rotation && !forfeited && (
         <div className="card space-y-3">
           <div>
