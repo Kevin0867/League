@@ -20,7 +20,7 @@ export default async function PortalLayout({
         firstUnreadInboxId(session.personId).catch(() => null),
       ])
     : [0, null];
-  // Players (or a parent) run their own ACP matches from the portal.
+  // Captains run their team's ACP matches from the portal; players and parents follow.
   const matchTeams = await matchTeamIdsForPerson(session.personId);
   const runsMatches = matchTeams.length
     ? (await prisma.team.count({ where: { id: { in: matchTeams }, season: { active: true, program: "ACP", matchFormat: "ROTATION" } } })) > 0

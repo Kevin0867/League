@@ -1,3 +1,5 @@
+import { CaptainForm } from "@/components/CaptainForm";
+import { captainChoices } from "@/lib/domain/rotationMatch";
 import { DateField } from "@/components/DateField";
 import { TimeSelect } from "@/components/TimeSelect";
 import Link from "next/link";
@@ -133,7 +135,7 @@ export default async function LeaguePage({
   const [leagueEntries, facilities, fixtures, divisionStandings] = await Promise.all([
     prisma.leagueTeam.findMany({
       where: { seasonId: season.id },
-      include: { team: { select: { id: true, name: true, published: true, divisionCode: true, gender: true, levelBand: true, division: { select: { name: true } }, facility: { select: { name: true } }, parentTeamId: true, _count: { select: { members: true } },
+      include: { team: { select: { id: true, name: true, published: true, divisionCode: true, gender: true, levelBand: true, division: { select: { name: true } }, facility: { select: { name: true } }, parentTeamId: true, teamContactId: true, teamContact: { select: { firstName: true, lastName: true } }, _count: { select: { members: true } },
         members: { select: { personId: true, person: { select: { firstName: true, lastName: true, duprRating: true } } }, orderBy: { person: { lastName: "asc" } } } } } },
       orderBy: { team: { name: "asc" } },
     }),
@@ -159,6 +161,9 @@ export default async function LeaguePage({
     const other = t.parentTeamId && rosterTeams.find((x) => x.id !== t.id && x.parentTeamId === t.parentTeamId);
     return other ? [[t.id, other.name] as const] : [];
   }));
+  // ACP matches have no coach or staff there, so each team needs a captain.
+  const captainOptions = rotation ? await captainChoices(rosterIds) : new Map<string, { id: string; name: string }[]>();
+  const noCaptain = rotation ? rosterTeams.filter((t) => t._count.members > 0 && !t.teamContactId).map((t) => t.name) : [];
   // Bracket groups (gender + level) over the league roster — teams only play
   // within their own group, so this drives the generate warnings and the grouped
   // leaderboard below.
@@ -286,6 +291,12 @@ export default async function LeaguePage({
           </div>
         )}
 
+        {noCaptain.length > 0 && (
+          <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            {noCaptain.length} team{noCaptain.length === 1 ? " has" : "s have"} players but no captain: {noCaptain.slice(0, 12).join(", ")}{noCaptain.length > 12 ? ` and ${noCaptain.length - 12} more` : ""}. The captain is the adult in charge at matches. Teams can name one in their portal, or open a team below.
+          </p>
+        )}
+
         {rosterTeams.length === 0 ? (
           <p className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-sm text-slate-500">
             No teams in the league yet. Add teams {rotation ? "with the button above" : "from the list below"}.
@@ -301,7 +312,8 @@ export default async function LeaguePage({
                   {rotation && t._count.members < 4 && <span className="ml-2 badge bg-amber-100 text-amber-800">{t._count.members} of 4 players</span>}
                   {rotation && t.members.length > 0 && (
                     <details className="mt-1 font-normal">
-                      <summary className="cursor-pointer text-xs text-slate-500">{t.members.length} player{t.members.length === 1 ? "" : "s"}</summary>
+                      <summary className="cursor-pointer text-xs text-slate-500">{t.members.length} player{t.members.length === 1 ? "" : "s"} · captain: {t.teamContact ? `${t.teamContact.firstName} ${t.teamContact.lastName}` : "none yet"}</summary>
+                      <div className="mt-2"><CaptainForm ticket={ticket} teamId={t.id} seasonId={season.id} choices={captainOptions.get(t.id) ?? []} current={t.teamContactId} /></div>
                       <ul className="mt-1 space-y-1">
                         {t.members.map((m) => (
                           <li key={m.personId} className="flex items-center gap-3 text-slate-600">

@@ -2,6 +2,7 @@
 // League page and on the portal's Matches page.
 export const MATCH_OK: Record<string, string> = {
   setRotationLineup: "Line-up saved.",
+  setCaptain: "Captain saved.",
   proposeScores: "Scores submitted for the other team to accept.",
   acceptScores: "Scores accepted — result is final.",
   disputeScores: "Scores disputed. The office will confirm the official result.",
@@ -23,6 +24,9 @@ export const MATCH_ERRORS: Record<string, string> = {
   final: "That result is final. Ask the office to change it.",
   answerfirst: "The other team has already entered scores — accept or dispute those.",
   noproposal: "There are no pending scores to accept or dispute.",
+  captainonly: "Your team's captain does this. If your team has no captain yet, name one on this page.",
+  captainset: "Your team already has a captain. The captain, your coach or the office can change it.",
+  captainwho: "Choose an adult on the team, or a player's parent.",
   notyours: "You can only enter or confirm scores for your own team's matches.",
 };
 

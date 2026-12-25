@@ -5,7 +5,7 @@ import { dispatchMessage } from "@/lib/messaging";
 import { formatDate } from "@/lib/time";
 import { ROTATION_TYPE } from "@/lib/domain/rotation";
 
-// Players run their own rotation matches, so nobody chases a missing
+// Captains run rotation matches without staff there, so nobody chases a missing
 // confirmation: entered scores the other team neither accepts nor disputes
 // become final by themselves.
 
