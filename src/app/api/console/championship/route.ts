@@ -310,6 +310,14 @@ export async function POST(req: Request) {
 
   if (op === "generateBracket") return generateBracket(formData, actor, back);
   if (op === "recordResult") return recordChampResult(formData, actor, back);
+  // An exception for a team that two forfeits put out of the championships.
+  if (op === "restoreTeam") {
+    const teamId = String(formData.get("teamId") ?? "");
+    const r = await prisma.team.updateMany({ where: { id: teamId, champEligible: false }, data: { champEligible: true } });
+    if (!r.count) return back("?err=notout");
+    await audit({ actorId: actor.userId, entityType: "Team", entityId: teamId, action: "championship.restore", summary: "Team allowed back into the championships by exception" });
+    return back("?ok=restored");
+  }
   if (op === "setStart") {
     const seasonId = String(formData.get("seasonId") ?? "");
     if (!seasonId) return back("?err=division");

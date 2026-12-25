@@ -103,6 +103,10 @@ function SpringTerms() {
         rescheduled. ACP league matches and the Championships are rescheduled too.
       </Item>
       <Item>
+        <strong>Two forfeited ACP matches</strong> ends a team&apos;s Championship eligibility with no refund.
+        Reinstatement requires an exception from the Academy Director and the COO.
+      </Item>
+      <Item>
         If PURE cancels a season or a team mid-season, we refund the unused part of the season fee.
       </Item>
       <Item>No practices or matches March 8–14.</Item>

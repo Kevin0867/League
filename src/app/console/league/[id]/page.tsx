@@ -9,6 +9,7 @@ import { matchTypeConfig, lineLabel, isCountingLine } from "@/lib/domain/matchTy
 import { scoringFormatOf, maxGames, describeScoring } from "@/lib/domain/scoringFormat";
 import { ScoringFormatFields } from "@/components/ScoringFormatFields";
 import { ROTATION_TYPE, rotationLineup } from "@/lib/domain/rotation";
+import { ConfirmSubmit } from "@/components/ConfirmSubmit";
 import { RotationLineupForm } from "@/components/RotationLineupForm";
 import { RotationScoreFields } from "@/components/RotationScoreFields";
 import { LINE_CATEGORIES, LINE_TEMPLATES, lineTitle, isDreamBreaker, doublesAreTied } from "@/lib/domain/lineCategory";
@@ -27,6 +28,7 @@ const OK: Record<string, string> = {
   removeLine: "Line removed.",
   setLinePairs: "Line pairs saved.",
   recordForfeit: "Forfeit recorded.",
+  undoForfeit: "Forfeit removed. The match is open again, or its agreed scores stand.",
   submitToDupr: "DUPR accounts checked.",
   markDuprEntered: "Marked as entered in DUPR.",
   setRotationLineup: "Line-up saved.",
@@ -45,6 +47,8 @@ const ERRORS: Record<string, string> = {
   dupplayer: "A player appears on more than one line.",
   lineup: "Line-up rejected.",
   noteam: "Select a forfeiting team.",
+  alreadyforfeit: "This match is already recorded as a forfeit.",
+  notforfeit: "This match isn't recorded as a forfeit.",
   forfeited: "Forfeited fixtures are never submitted to DUPR.",
   sixgames: "Enter all six games.",
   badscore: "Check the scores.",
@@ -432,6 +436,21 @@ export default async function FixtureDetail({
         </div>
 
         {/* Forfeit */}
+        {forfeited && (
+          <div className="card">
+            <h2 className="mb-2 font-semibold text-slate-900">Forfeit recorded</h2>
+            <p className="mb-3 text-xs text-slate-500">
+              {fixture.forfeitedById === homeId ? homeName : fixture.forfeitedById === awayId ? awayName : "A team"} forfeited this match. If that was a mistake, remove it: the team&apos;s forfeit count goes back down and both teams are told.
+            </p>
+            <ConfirmSubmit
+              action="/api/console/league"
+              fields={{ ticket, op: "undoForfeit", fixtureId: fixture.id }}
+              label="Remove forfeit"
+              confirm="Remove this forfeit? Both teams will be told by email."
+              className="btn-secondary text-sm"
+            />
+          </div>
+        )}
         {!forfeited && (
           <form method="POST" action="/api/console/league" className="card">
             <input type="hidden" name="ticket" value={ticket} />

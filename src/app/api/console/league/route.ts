@@ -30,7 +30,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 // [id] ops redirect back to the fixture page; top-level ops to the league index.
-const FIXTURE_OPS = new Set(["submitLineup", "submitLineups", "setRotationLineup", "enterScores", "acceptScores", "disputeScores", "setScoringFormat", "applyLineTemplate", "addLine", "removeLine", "setLinePairs", "recordForfeit", "submitToDupr", "markDuprEntered"]);
+const FIXTURE_OPS = new Set(["submitLineup", "submitLineups", "setRotationLineup", "enterScores", "acceptScores", "disputeScores", "setScoringFormat", "applyLineTemplate", "addLine", "removeLine", "setLinePairs", "recordForfeit", "undoForfeit", "submitToDupr", "markDuprEntered"]);
 
 // Most-recent pair a team fielded at a category+rank this season — used to carry
 // a pairing forward to the next match (they stay together for the tournament,
@@ -1017,11 +1017,15 @@ export async function POST(req: Request) {
         include: { homeTeam: true, awayTeam: true },
       });
       if (!fixture) return back("?err=nofixture");
+      if (![fixture.homeTeamId, fixture.awayTeamId].includes(forfeitingTeamId)) return back("?err=noteam");
 
-      await prisma.fixture.update({
-        where: { id: fixtureId },
+      // Only the first submission counts: a second forfeit ends a team's season, so
+      // a double click must never record two.
+      const claimed = await prisma.fixture.updateMany({
+        where: { id: fixtureId, status: { not: "FORFEITED" } },
         data: { status: "FORFEITED", forfeitedById: forfeitingTeamId },
       });
+      if (!claimed.count) return back("?err=alreadyforfeit");
 
       // Exclude from DUPR by rule — no games were played (§12).
       await prisma.duprSubmission.upsert({
@@ -1046,7 +1050,7 @@ export async function POST(req: Request) {
           audienceType: "TEAM", audienceRef: teamId,
           channels: ["IN_APP", "EMAIL"], triggerType: "FORFEIT_RECORDED",
           subject: "Forfeit recorded",
-          body: `The fixture on ${formatDate(fixture.scheduledAt)} was recorded as a forfeit (${fixture.matchType === ROTATION_TYPE ? "6–0" : "3–0"}). ${team.forfeitCount >= 2 ? "This is the team's second forfeit — Championship eligibility is now ended pending joint exception." : ""}`,
+          body: `The fixture on ${formatDate(fixture.scheduledAt)} was recorded as a forfeit (${fixture.matchType === ROTATION_TYPE ? "6–0" : "3–0"}). ${team.forfeitCount >= 2 ? `${team.name} has now forfeited ${team.forfeitCount} matches, which ends its Championship eligibility unless PURE makes an exception.` : ""}`,
         });
       }
       const admins = await prisma.user.findMany({ where: { role: { in: ["ADMIN", "DIRECTOR", "COO"] }, personId: { not: null } }, select: { personId: true } });
@@ -1059,6 +1063,38 @@ export async function POST(req: Request) {
       revalidatePath("/standings");
       revalidatePath("/console/league");
       return back("?ok=recordForfeit");
+    }
+
+    // Take back a forfeit recorded by mistake. The match reopens (or its agreed
+    // scores stand again) and the team's count and eligibility go back.
+    case "undoForfeit": {
+      const fixture = await prisma.fixture.findUnique({ where: { id: fixtureId }, select: { status: true, forfeitedById: true, scoreStatus: true, homeTeamId: true, awayTeamId: true, seasonId: true, scheduledAt: true } });
+      if (!fixture) return back("?err=nofixture");
+      const claimed = await prisma.fixture.updateMany({
+        where: { id: fixtureId, status: "FORFEITED" },
+        data: { status: fixture.scoreStatus === "ACCEPTED" ? "COMPLETED" : "SCHEDULED", forfeitedById: null },
+      });
+      if (!claimed.count) return back("?err=notforfeit");
+      await prisma.duprSubmission.deleteMany({ where: { fixtureId, status: "EXCLUDED" } });
+      if (fixture.scoreStatus === "ACCEPTED") await prisma.duprSubmission.create({ data: { fixtureId, status: "PENDING" } });
+      let left = 0;
+      if (fixture.forfeitedById) {
+        await prisma.team.updateMany({ where: { id: fixture.forfeitedById, forfeitCount: { gt: 0 } }, data: { forfeitCount: { decrement: 1 } } });
+        left = (await prisma.team.findUnique({ where: { id: fixture.forfeitedById }, select: { forfeitCount: true } }))?.forfeitCount ?? 0;
+        if (left < 2) await prisma.team.update({ where: { id: fixture.forfeitedById }, data: { champEligible: true } });
+      }
+      for (const teamId of [fixture.homeTeamId, fixture.awayTeamId].filter((x): x is string => !!x)) {
+        await dispatchMessage({
+          senderId: actor.userId, seasonId: fixture.seasonId, audienceType: "TEAM", audienceRef: teamId,
+          channels: ["IN_APP", "EMAIL"], triggerType: "FORFEIT_RECORDED", subject: "Forfeit removed",
+          body: `The forfeit recorded for the match on ${formatDate(fixture.scheduledAt)} has been removed and no longer counts.`,
+        });
+      }
+      await audit({ actorId: actor.userId, entityType: "Fixture", entityId: fixtureId, action: "FORFEIT_UNDONE", summary: `Forfeit removed; the team now has ${left}` });
+      revalidatePath(`/console/league/${fixtureId}`);
+      revalidatePath("/standings");
+      revalidatePath("/console/league");
+      return back("?ok=undoForfeit");
     }
 
     case "submitToDupr": {
