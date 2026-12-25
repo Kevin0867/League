@@ -237,6 +237,11 @@ model Person {
   /// by an adult self-signed waiver. Cleared when they sign the new one.
   waiverRenewalRequiredAt DateTime?
 
+  /// Suspended from ACP matches by the Commissioner or an Admin (practices are not
+  /// affected). Null = not suspended.
+  leagueSuspendedAt    DateTime?
+  leagueSuspensionNote String?
+
   // Minor handling (§17 — records may contain minors' data)
   isMinor            Boolean   @default(false)
   guardianId         String?
@@ -257,6 +262,7 @@ model Person {
   attendance         Attendance[]
   paymentsMade       Payment[]        @relation("PaymentParty")
   availability       AvailabilityConfirmation[]
+  matchSubs          MatchSub[]
   pairingsAsA        Pairing[]        @relation("PairingPlayerA")
   pairingsAsB        Pairing[]        @relation("PairingPlayerB")
   messageReceipts    MessageRecipient[]
@@ -1608,6 +1614,7 @@ model Fixture {
   confirmations AvailabilityConfirmation[]
   rescheduleRequests RescheduleRequest[]
   duprSubmission DuprSubmission?
+  subs         MatchSub[]
 
   @@index([seasonId, weekNumber])
   @@index([status])
@@ -1691,6 +1698,37 @@ model AvailabilityConfirmation {
   confirmedAt DateTime?
 
   @@unique([fixtureId, personId])
+}
+
+/// A substitute for one team in one ACP match. The team's captain or coach
+/// certifies the player's rating; the app checks the waiver, suspensions and the
+/// division's range (src/lib/domain/matchSubs.ts). Whether they are cleared is
+/// worked out live, so signing the waiver clears them without anyone stepping in.
+model MatchSub {
+  id              String   @id @default(cuid())
+  fixtureId       String
+  fixture         Fixture  @relation(fields: [fixtureId], references: [id], onDelete: Cascade)
+  /// The team they play for in this match.
+  teamId          String
+  personId        String
+  person          Person   @relation(fields: [personId], references: [id], onDelete: Cascade)
+  /// The rostered player whose place they take; null = an open place.
+  replacesId      String?
+  certifiedRating Float?
+  certifiedById   String?
+  certifiedAt     DateTime @default(now())
+  /// OPEN | APPROVED (exception granted) | DECLINED
+  status          String   @default("OPEN")
+  decidedById     String?
+  decidedAt       DateTime?
+  note            String?
+  /// The office's later look at the certified rating: VERIFIED | QUESTIONED. Changes
+  /// nothing by itself; any penalty is the Commissioner's decision.
+  ratingReview    String?
+  createdAt       DateTime @default(now())
+
+  @@unique([fixtureId, teamId, personId])
+  @@index([personId])
 }
 
 /// Reschedule request (§14). Blocked by the system inside 7 days. Opposing

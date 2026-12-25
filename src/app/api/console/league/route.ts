@@ -15,6 +15,7 @@ import { deriveDivisionCode } from "@/lib/domain/teamName";
 import { defaultMatchFormat, isRotation, leagueStartDate, leagueWeeks, seasonWeeks, FIRST_LEAGUE_WEEK } from "@/lib/domain/seasonCalendar";
 import { ROTATION_COURTS, ROTATION_MINUTES, ROTATION_SCORING, ROTATION_SLOTS, ROTATION_TYPE, gameScoreError, rotationLabel, rotationLineup } from "@/lib/domain/rotation";
 import { ensureRotationLines, generateRotationFixtures, captainChoices, clearStaleCaptains, matchTeamIdsForPerson, rebalanceSquads, runnerTeamIds, syncSquads, writeRotationLineup } from "@/lib/domain/rotationMatch";
+import { addMatchSub, lineupProblem, removeMatchSub, reviewMatchSub, setLeagueSuspension, subsForFixtures } from "@/lib/domain/matchSubs";
 import { addMinutesHHMM, isCourtTimeFree } from "@/lib/domain/courtHold";
 import { teamConfirmation, shouldEscalate, minConfirmedPlayers } from "@/lib/domain/availability";
 import { validateLineup, type LineupPair } from "@/lib/domain/lineup";
@@ -31,7 +32,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 // [id] ops redirect back to the fixture page; top-level ops to the league index.
-const FIXTURE_OPS = new Set(["submitLineup", "submitLineups", "setRotationLineup", "enterScores", "acceptScores", "disputeScores", "setScoringFormat", "applyLineTemplate", "addLine", "removeLine", "setLinePairs", "recordForfeit", "undoForfeit", "submitToDupr", "markDuprEntered"]);
+const FIXTURE_OPS = new Set(["submitLineup", "submitLineups", "setRotationLineup", "addSub", "removeSub", "reviewSub", "enterScores", "acceptScores", "disputeScores", "setScoringFormat", "applyLineTemplate", "addLine", "removeLine", "setLinePairs", "recordForfeit", "undoForfeit", "submitToDupr", "markDuprEntered"]);
 
 // Most-recent pair a team fielded at a category+rank this season — used to carry
 // a pairing forward to the next match (they stay together for the tournament,
@@ -98,7 +99,7 @@ export async function POST(req: Request) {
   // proposal), accept or dispute the OPPONENT'S proposal, and name the captain.
   // Anyone on a team with no captain yet may name one. Nothing else: everything
   // else stays behind the scheduling-admin gate.
-  const COACH_OPS = new Set(["enterScores", "acceptScores", "disputeScores", "setRotationLineup"]);
+  const COACH_OPS = new Set(["enterScores", "acceptScores", "disputeScores", "setRotationLineup", "addSub", "removeSub"]);
   if (!schedulingAdmin && op === "setCaptain") {
     const user = await prisma.user.findUnique({ where: { id: actor.userId }, select: { personId: true } });
     const teamId = String(formData.get("teamId") ?? "");
@@ -125,7 +126,7 @@ export async function POST(req: Request) {
       if (fx.scoreStatus === "PROPOSED" && !myTeams.includes(fx.scoreProposedById ?? "")) return back("?err=answerfirst");
       const chosen = String(formData.get("enteredBy") ?? "");
       formData.set("enteredBy", myTeams.includes(chosen) ? chosen : myTeams[0]); // always as their own team
-    } else if (op === "setRotationLineup") {
+    } else if (op === "setRotationLineup" || op === "addSub" || op === "removeSub") {
       if (!myTeams.includes(String(formData.get("teamId") ?? ""))) return back("?err=notyours");
       if (["COMPLETED", "FORFEITED"].includes(fx.status) || ["PROPOSED", "UNFINISHED"].includes(fx.scoreStatus)) return back("?err=lineuplocked");
     } else {
@@ -161,6 +162,7 @@ export async function POST(req: Request) {
       // A line-up belongs to the team that submitted it.
       if (rotation && before.status !== "COMPLETED") {
         if (homeTeamId !== before.homeTeamId) await prisma.lineMatchup.updateMany({ where: { fixtureId: id }, data: { homePlayer1Id: null, homePlayer2Id: null } });
+        await prisma.matchSub.deleteMany({ where: { fixtureId: id, teamId: { notIn: [homeTeamId, awayTeamId].filter((x): x is string => !!x) } } });
         if (awayTeamId !== before.awayTeamId) await prisma.lineMatchup.updateMany({ where: { fixtureId: id }, data: { awayPlayer1Id: null, awayPlayer2Id: null } });
       }
       await prisma.fixture.update({
@@ -567,11 +569,13 @@ export async function POST(req: Request) {
       if (!fixture) return back("?err=nofixture");
 
       const atRisk: string[] = [];
+      const subs = await subsForFixtures([fixtureId]);
       for (const team of [fixture.homeTeam, fixture.awayTeam]) {
         if (!team) continue;
         const statuses = team.members.map(
           (m) => fixture.confirmations.find((c) => c.personId === m.personId)?.status ?? "UNCONFIRMED"
         );
+        for (const s of subs) if (s.teamId === team.id && s.state === "CLEARED") statuses.push("PLAYING");
         const tc = teamConfirmation(team.id, team.name, team.members.length, statuses, fixture.matchType);
         if (shouldEscalate(fixture.scheduledAt, now, tc)) {
           atRisk.push(`${team.name} (${tc.confirmedPlaying}/${minConfirmedPlayers(fixture.matchType)} confirmed)`);
@@ -713,7 +717,7 @@ export async function POST(req: Request) {
     // is fixed, so four names fill all six games.
     case "setRotationLineup": {
       const teamId = String(formData.get("teamId") ?? "");
-      const fixture = await prisma.fixture.findUnique({ where: { id: fixtureId }, select: { matchType: true, homeTeamId: true, awayTeamId: true, forfeitedById: true } });
+      const fixture = await prisma.fixture.findUnique({ where: { id: fixtureId }, select: { matchType: true, homeTeamId: true, awayTeamId: true, forfeitedById: true, scoreStatus: true, lines: true } });
       if (!fixture || fixture.matchType !== ROTATION_TYPE) return back("?err=nofixture");
       if (fixture.forfeitedById && fixture.forfeitedById === teamId) return back("?err=lineuplocked");
       const side = teamId === fixture.homeTeamId ? "HOME" : teamId === fixture.awayTeamId ? "AWAY" : null;
@@ -721,14 +725,64 @@ export async function POST(req: Request) {
       const four = [1, 2, 3, 4].map((n) => String(formData.get(`p${n}`) ?? "").trim());
       if (four.some((id) => !id)) return back("?err=fourplayers");
       if (new Set(four).size !== 4) return back("?err=dupplayer");
-      const onRoster = await prisma.teamMember.count({ where: { teamId, personId: { in: four } } });
-      if (onRoster !== 4) return back("?err=notonroster");
-      // Coaches can't play in ACP matches, even when they fill in at practice.
-      if (await prisma.coach.count({ where: { personId: { in: four } } })) return back("?err=coachplayer");
+      // Rostered players or cleared substitutes. Coaches can't play in ACP matches,
+      // even when they fill in at practice, and neither can a suspended player.
+      const problem = await lineupProblem(fixtureId, teamId, four, rotationLineup(fixture.lines, side === "HOME" ? "AWAY" : "HOME"), schedulingAdmin && fixture.scoreStatus !== "NONE");
+      if (problem) return back(`?err=${problem}`);
       await writeRotationLineup(fixtureId, side, four);
       await audit({ actorId: actor.userId, entityType: "Fixture", entityId: fixtureId, action: "LINEUP", summary: `${side === "HOME" ? "Home" : "Away"} line-up set (players 1–4)` });
       revalidatePath(`/console/league/${fixtureId}`);
       return back("?ok=setRotationLineup");
+    }
+
+    // A captain, coach or Admin certifies a substitute for one match. Free, and
+    // cleared on the spot when the rules are met; otherwise the Commissioner decides.
+    case "addSub": {
+      const fixture = await prisma.fixture.findUnique({ where: { id: fixtureId }, select: { matchType: true, status: true, scoreStatus: true } });
+      if (!fixture || fixture.matchType !== ROTATION_TYPE) return back("?err=nofixture");
+      // Once scores are in, only the office can add one, to record who really played.
+      if (!schedulingAdmin && (fixture.scoreStatus !== "NONE" || ["COMPLETED", "FORFEITED"].includes(fixture.status))) return back("?err=lineuplocked");
+      if (formData.get("certify") !== "1") return back("?err=subcertify");
+      const text = (k: string) => String(formData.get(k) ?? "").trim();
+      const subId = text("subId"), email = text("email").toLowerCase(), rating = text("rating") ? Number(text("rating")) : null;
+      const replaces = text("replacesId");
+      if (!replaces) return back("?err=subfor");
+      if (rating !== null && !(rating >= 1 && rating <= 8)) return back("?err=subrating");
+      const typed = { firstName: text("firstName"), lastName: text("lastName"), email, phone: text("phone") || null, isMinor: formData.get("isMinor") === "1" };
+      if (subId && typed.firstName) return back("?err=subone");
+      if (!subId && (!typed.firstName || !typed.lastName || !/.+@.+\..+/.test(email))) return back("?err=subwho");
+      const r = await addMatchSub({
+        fixtureId, teamId: String(formData.get("teamId") ?? ""), actorId: actor.userId, personId: subId || null, typed: subId ? null : typed,
+        replacesId: replaces === "OPEN" ? null : replaces, rating,
+      });
+      if ("err" in r) return back(`?err=${r.err}`);
+      revalidatePath(`/console/league/${fixtureId}`);
+      return back(`?ok=${r.state === "CLEARED" ? (r.lineup ? "sublined" : "subcleared") : r.state === "WAIVER" ? "subwaiver" : "subreview"}`);
+    }
+
+    case "removeSub": {
+      const user = schedulingAdmin ? null : await prisma.user.findUnique({ where: { id: actor.userId }, select: { personId: true } });
+      const why = await removeMatchSub(String(formData.get("subId") ?? ""), fixtureId, schedulingAdmin ? null : await runnerTeamIds(user?.personId), actor.userId);
+      if (why) return back(`?err=${why}`);
+      revalidatePath(`/console/league/${fixtureId}`);
+      return back("?ok=removeSub");
+    }
+
+    // The Commissioner's decision on a substitute (any Admin can record it).
+    case "reviewSub": {
+      const why = await reviewMatchSub(String(formData.get("subId") ?? ""), fixtureId, String(formData.get("decision") ?? ""), String(formData.get("note") ?? "").trim().slice(0, 300) || null, actor.userId);
+      if (why) return back(`?err=${why}`);
+      revalidatePath(`/console/league/${fixtureId}`);
+      return back("?ok=reviewSub");
+    }
+
+    // Suspend a player from ACP matches, or lift it.
+    case "setSuspension": {
+      const on = formData.get("on") === "1";
+      const why = await setLeagueSuspension(String(formData.get("personId") ?? ""), on, String(formData.get("note") ?? "").trim().slice(0, 300) || null, actor.userId);
+      if (why) return back("?err=suspendwho");
+      revalidatePath("/console/league");
+      return back(on ? "?ok=suspended" : "?ok=unsuspended");
     }
 
     // Enter line-by-line scores. Who is entering decides what happens:

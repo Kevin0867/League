@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { verifyWaiverToken } from "@/lib/domain/waiverRenewal";
 import { audit } from "@/lib/audit";
+import { clearSubsAfterWaiver } from "@/lib/domain/matchSubs";
 import { encryptField } from "@/lib/crypto";
 import { ageFromDob } from "@/lib/domain/messaging-acl";
 
@@ -161,6 +162,8 @@ export async function POST(req: Request) {
     console.error("waiver sign failed", e);
     return back("err=server");
   }
+  // Anyone waiting on this waiver to sub in an ACP match is now cleared.
+  await clearSubsAfterWaiver(family.map((m) => m.id)).catch((e) => console.error("clearing subs after waiver failed", e));
 
   // Coaches gated into the waiver return straight to where they were headed;
   // everyone else sees the confirmation screen.
