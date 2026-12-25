@@ -13,7 +13,7 @@ import { groupTeamsIntoBrackets } from "@/lib/domain/bracketGroups";
 import { deriveDivisionCode } from "@/lib/domain/teamName";
 import { defaultMatchFormat, isRotation, leagueStartDate, leagueWeeks, seasonWeeks, FIRST_LEAGUE_WEEK } from "@/lib/domain/seasonCalendar";
 import { ROTATION_COURTS, ROTATION_MINUTES, ROTATION_SCORING, ROTATION_SLOTS, ROTATION_TYPE, gameScoreError, rotationLabel, rotationLineup } from "@/lib/domain/rotation";
-import { ensureRotationLines, generateRotationFixtures, matchTeamIdsForPerson, rebalanceSquads, syncSquads, writeRotationLineup } from "@/lib/domain/rotationMatch";
+import { ensureRotationLines, generateRotationFixtures, captainChoices, clearStaleCaptains, matchTeamIdsForPerson, rebalanceSquads, runnerTeamIds, syncSquads, writeRotationLineup } from "@/lib/domain/rotationMatch";
 import { addMinutesHHMM, isCourtTimeFree } from "@/lib/domain/courtHold";
 import { teamConfirmation, shouldEscalate, minConfirmedPlayers } from "@/lib/domain/availability";
 import { validateLineup, type LineupPair } from "@/lib/domain/lineup";
@@ -93,21 +93,32 @@ export async function POST(req: Request) {
   // someone's name carries their email address as the reply-to.
   const noticeSender = schedulingAdmin ? actor.userId : null;
 
-  // A coach, an outside team's captain or (in a rotation season) any player on the
-  // team or a player's parent may submit their OWN team's line-up
-  // and scores (as a proposal), and accept or dispute the OPPONENT'S proposal —
-  // nothing else. Everything else stays behind the scheduling-admin gate.
+  // A team's captain or coach may submit their OWN team's line-up and scores (as a
+  // proposal), accept or dispute the OPPONENT'S proposal, and name the captain.
+  // Anyone on a team with no captain yet may name one. Nothing else: everything
+  // else stays behind the scheduling-admin gate.
   const COACH_OPS = new Set(["enterScores", "acceptScores", "disputeScores", "setRotationLineup"]);
-  if (!schedulingAdmin) {
+  if (!schedulingAdmin && op === "setCaptain") {
+    const user = await prisma.user.findUnique({ where: { id: actor.userId }, select: { personId: true } });
+    const teamId = String(formData.get("teamId") ?? "");
+    const [follows, runs, team] = await Promise.all([
+      matchTeamIdsForPerson(user?.personId), runnerTeamIds(user?.personId),
+      prisma.team.findUnique({ where: { id: teamId }, select: { teamContactId: true } }),
+    ]);
+    if (!team || !follows.includes(teamId)) return back("?err=notyours");
+    if (team.teamContactId && !runs.includes(teamId)) return back("?err=captainset");
+  } else if (!schedulingAdmin) {
     if (!COACH_OPS.has(op) || !fixtureId) return back("?err=auth");
     const user = await prisma.user.findUnique({ where: { id: actor.userId }, select: { personId: true } });
-    const mine = new Set(await matchTeamIdsForPerson(user?.personId));
-    if (!mine.size) return back("?err=auth");
+    const [follows, runs] = await Promise.all([matchTeamIdsForPerson(user?.personId), runnerTeamIds(user?.personId)]);
+    const mine = new Set(runs);
+    if (!follows.length) return back("?err=auth");
     const fx = await prisma.fixture.findUnique({ where: { id: fixtureId }, select: { homeTeamId: true, awayTeamId: true, scoreProposedById: true, status: true, scoreStatus: true } });
     if (!fx) return back("?err=nofixture");
     // One coach can run both sides — an Academy team's two squads can meet.
-    const myTeams = [fx.homeTeamId, fx.awayTeamId].filter((id): id is string => !!id && mine.has(id));
-    if (!myTeams.length) return back("?err=notyours");
+    const sides = [fx.homeTeamId, fx.awayTeamId].filter((id): id is string => !!id);
+    const myTeams = sides.filter((id) => mine.has(id));
+    if (!myTeams.length) return back(sides.some((id) => follows.includes(id)) ? "?err=captainonly" : "?err=notyours");
     if (op === "enterScores") {
       if (["COMPLETED", "FORFEITED"].includes(fx.status)) return back("?err=final");
       if (fx.scoreStatus === "PROPOSED" && !myTeams.includes(fx.scoreProposedById ?? "")) return back("?err=answerfirst");
@@ -456,6 +467,34 @@ export async function POST(req: Request) {
       return back(`?ok=syncSquads&msg=${encodeURIComponent(notes)}`);
     }
 
+    // Name (or change) the adult who runs an ACP team's matches.
+    case "setCaptain": {
+      const teamId = String(formData.get("teamId") ?? "");
+      const captainId = String(formData.get("captainId") ?? "");
+      const team = await prisma.team.findFirst({
+        where: { id: teamId, season: { program: "ACP", matchFormat: "ROTATION" } },
+        select: { id: true, name: true, seasonId: true, teamContactId: true },
+      });
+      if (!team) return back("?err=noteam");
+      const pick = (await captainChoices([teamId])).get(teamId)!.find((c) => c.id === captainId);
+      if (!pick) return back("?err=captainwho");
+      if (team.teamContactId !== captainId) {
+        await prisma.team.update({ where: { id: teamId }, data: { teamContactId: captainId } });
+        await audit({ actorId: actor.userId, entityType: "Team", entityId: teamId, action: "acp.captain.set", summary: `${pick.name} named captain of ${team.name}` });
+        const me = await prisma.user.findUnique({ where: { id: actor.userId }, select: { personId: true } });
+        if (me?.personId !== captainId) {
+          await dispatchMessage({
+            senderId: noticeSender, seasonId: team.seasonId, audienceType: "SINGLE_PERSON", audienceRef: captainId,
+            channels: ["IN_APP", "EMAIL"], triggerType: "MATCH_NOTICE",
+            subject: `You're the captain of ${team.name}`,
+            body: `You've been named captain of ${team.name} in Arizona Club Pickleball. Coaches and PURE staff aren't at league matches, so you're the adult in charge: you set the line-up, enter the scores, and accept or dispute the other team's. Everything is under Matches in your portal: ${appUrl()}/portal/matches. If you can't do it, you can name someone else there.`,
+          });
+        }
+      }
+      revalidatePath("/console/league");
+      return back("?ok=setCaptain");
+    }
+
     case "rebalanceSquads": {
       const seasonId = String(formData.get("seasonId") ?? "");
       if (!seasonId) return back("?err=noseason");
@@ -465,6 +504,7 @@ export async function POST(req: Request) {
       const msg = [
         `Done for ${r.balanced} Academy team${r.balanced === 1 ? "" : "s"}.`,
         r.unrated.length ? `Check these by hand, because a player there has no DUPR rating and ranks last: ${r.unrated.join(", ")}.` : "",
+        r.captainless.length ? `Name a new captain for: ${r.captainless.join(", ")}.` : "",
         r.locked.length ? `Left alone because a line-up is already in: ${r.locked.join(", ")}.` : "",
       ].filter(Boolean).join(" ");
       return back(`?ok=rebalanceSquads&msg=${encodeURIComponent(msg)}`);
@@ -480,6 +520,7 @@ export async function POST(req: Request) {
       if (!from || !to) return back("?err=noteam");
       const moved = await prisma.teamMember.updateMany({ where: { teamId: from.id, personId }, data: { teamId: to.id } });
       if (!moved.count) return back("?err=notonroster");
+      await clearStaleCaptains(from.seasonId);
       await audit({ actorId: actor.userId, entityType: "Team", entityId: to.id, action: "acp.squad.move", summary: `Moved a player from ${from.name} to ${to.name}` });
       revalidatePath("/console/league");
       return back("?ok=moveSquadPlayer");
@@ -794,7 +835,7 @@ export async function POST(req: Request) {
             audienceType: "TEAM", audienceRef: opponentId,
             channels: ["IN_APP", "EMAIL"], triggerType: "MATCH_NOTICE",
             subject: "Scores submitted — please review",
-            body: `${proposingName ?? "The other team"} submitted scores for your match on ${formatDate(fixture.scheduledAt)}. Please review and accept, or flag a dispute.${fixture.matchType === ROTATION_TYPE ? ` If nobody answers within ${CONFIRM_HOURS} hours, the result becomes final. Open Matches in your portal: ${appUrl()}/portal/matches` : ""}`,
+            body: `${proposingName ?? "The other team"} submitted scores for your match on ${formatDate(fixture.scheduledAt)}. ${fixture.matchType === ROTATION_TYPE ? "Your captain should accept them, or dispute them if they're wrong." : "Please review and accept, or flag a dispute."}${fixture.matchType === ROTATION_TYPE ? ` If nobody answers within ${CONFIRM_HOURS} hours, the result becomes final. Open Matches in your portal: ${appUrl()}/portal/matches` : ""}`,
           });
         }
         await audit({ actorId: actor.userId, entityType: "Fixture", entityId: fixtureId, action: "SCORE_PROPOSED", summary: `Scores proposed by ${proposingName ?? "a team"} — awaiting acceptance` });

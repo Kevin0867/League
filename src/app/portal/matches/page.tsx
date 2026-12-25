@@ -6,9 +6,9 @@ import { MATCH_ERRORS, MATCH_OK, matchError } from "@/app/console/league/message
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Matches" };
 
-// Players run their own ACP matches here: any player on the team, or a player's
-// parent, submits the line-up and scores, and confirms or disputes what the other
-// team entered. Coaches and outside teams' captains can use it too.
+// Teams run their own ACP matches here. The captain — an adult player or a player's
+// parent — submits the line-up and scores, and confirms or disputes what the other
+// team entered. Everyone else on the team follows along.
 export default async function PortalMatchesPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const session = await requireUser();
   const sp = await searchParams;

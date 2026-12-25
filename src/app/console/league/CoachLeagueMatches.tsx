@@ -8,7 +8,8 @@ import { scoringFormatOf, maxGames, describeScoring } from "@/lib/domain/scoring
 import { lineTitle } from "@/lib/domain/lineCategory";
 import { ROTATION_TYPE, rotationLineup } from "@/lib/domain/rotation";
 import { publicPlayerName } from "@/lib/domain/publicPlayer";
-import { matchTeamIdsForPerson } from "@/lib/domain/rotationMatch";
+import { captainChoices, matchTeamIdsForPerson, runnerTeamIds } from "@/lib/domain/rotationMatch";
+import { CaptainForm } from "@/components/CaptainForm";
 import { RotationLineupForm } from "@/components/RotationLineupForm";
 import { RotationScoreFields } from "@/components/RotationScoreFields";
 
@@ -18,12 +19,15 @@ type ScoreLine = { lineNumber: number; title: string; isCounting: boolean; homeP
 // entry (submitted as a proposal for the other team to accept), and accept /
 // dispute controls when the opponent has entered scores first. All actions post
 // to /api/console/league, which forces the acting team server-side and only
-// allows a coach to touch their own matches. Players, parents and outside teams'
-// captains get the same view in the portal (returnTo sends their forms back there).
+// allows a coach to touch their own matches. In the portal a team's captain gets the
+// same tools (returnTo sends their forms back there); its other players and parents
+// follow along, and can name a captain while the team has none.
 export async function CoachLeagueMatches({ personId, ticket, returnTo = "/console/league" }: { personId: string; ticket: string; returnTo?: string }) {
   const portal = returnTo.startsWith("/portal");
   const today = phoenixTodayInput();
-  const myTeamIds = new Set(await matchTeamIdsForPerson(personId));
+  const [followIds, runIds] = await Promise.all([matchTeamIdsForPerson(personId), runnerTeamIds(personId)]);
+  const myTeamIds = new Set(followIds);
+  const runs = new Set(runIds);
   const season = await prisma.season.findFirst({ where: { active: true, program: "ACP" }, select: { id: true, name: true } });
 
   if (!myTeamIds.size || !season) {
@@ -41,8 +45,8 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
       OR: [{ homeTeamId: { in: [...myTeamIds] } }, { awayTeamId: { in: [...myTeamIds] } }],
     },
     include: {
-      homeTeam: { select: { id: true, name: true, members: { select: { personId: true, person: { select: { firstName: true, lastName: true } } } } } },
-      awayTeam: { select: { id: true, name: true, members: { select: { personId: true, person: { select: { firstName: true, lastName: true } } } } } },
+      homeTeam: { select: { id: true, name: true, teamContactId: true, teamContact: { select: { firstName: true, lastName: true } }, members: { select: { personId: true, person: { select: { firstName: true, lastName: true } } } } } },
+      awayTeam: { select: { id: true, name: true, teamContactId: true, teamContact: { select: { firstName: true, lastName: true } }, members: { select: { personId: true, person: { select: { firstName: true, lastName: true } } } } } },
       facility: { select: { name: true } },
       lines: { include: { games: true }, orderBy: { lineNumber: "asc" } },
       confirmations: { select: { personId: true, status: true } },
@@ -51,22 +55,46 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
     take: 100,
   });
 
+  // My rotation teams and their captains.
+  const captainTeams = [...new Map(fixtures.filter((f) => f.matchType === ROTATION_TYPE).flatMap((f) => [f.homeTeam, f.awayTeam]).filter((t) => !!t && myTeamIds.has(t.id)).map((t) => [t!.id, t!])).values()];
+  const choices = await captainChoices(captainTeams.map((t) => t.id));
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-slate-900">My matches</h1>
-        <p className="text-slate-500">{season.name} — enter your scores, and accept or dispute what the other team enters.</p>
+        <p className="text-slate-500">{season.name} — {captainTeams.length && !runs.size ? "your team's matches, line-ups and results." : "enter your scores, and accept or dispute what the other team enters."}</p>
       </div>
+
+      {captainTeams.map((t) => {
+        const isMe = t.teamContactId === personId;
+        const canChange = !t.teamContactId || runs.has(t.id);
+        return (
+          <div key={t.id} className={`card space-y-2 ${t.teamContactId ? "" : "border-l-4 border-amber-400"}`}>
+            <h2 className="font-semibold text-slate-900">{t.name} captain: {t.teamContact ? `${t.teamContact.firstName} ${t.teamContact.lastName}${isMe ? " (you)" : ""}` : "not named yet"}</h2>
+            <p className="text-sm text-slate-500">
+              {isMe
+                ? "Coaches and staff aren't at league matches, so you're the adult in charge. You set the line-up, enter the scores, and accept or dispute the other team's."
+                : t.teamContactId
+                  ? "The captain is in charge at matches: the line-up, the scores, and accepting or disputing the other team's."
+                  : "Coaches and staff aren't at league matches, so every team needs a captain to be in charge, set the line-up and enter scores. The captain must be an adult player or a player's parent."}
+            </p>
+            {canChange && (t.teamContactId
+              ? <details><summary className="cursor-pointer text-sm font-medium text-brand-700">Change captain</summary><div className="mt-2"><CaptainForm ticket={ticket} teamId={t.id} choices={choices.get(t.id) ?? []} current={t.teamContactId} returnTo={returnTo} /></div></details>
+              : <CaptainForm ticket={ticket} teamId={t.id} choices={choices.get(t.id) ?? []} current={null} returnTo={returnTo} />)}
+          </div>
+        );
+      })}
 
       {portal && fixtures.some((f) => f.matchType === ROTATION_TYPE) && (
         <details className="card" open={!fixtures.some((f) => f.status === "COMPLETED")}>
           <summary className="cursor-pointer font-semibold text-slate-900">How to run your match</summary>
           <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-sm text-slate-600">
-            <li>Before the match, one player from each team picks four players and numbers them 1 to 4.</li>
+            <li>Before the match, each captain picks four players and numbers them 1 to 4.</li>
             <li>Partners change every round. Once both line-ups are in, each game below shows who plays whom, on which court.</li>
             <li>Play three rounds on two courts: six games to 11, win by 2, side-out scoring.</li>
-            <li>One player from either team enters all six scores.</li>
-            <li>Someone on the other team accepts them, or disputes them if something is wrong. The result counts once it&apos;s accepted, or after {CONFIRM_HOURS} hours if nobody answers.</li>
+            <li>One captain enters all six scores.</li>
+            <li>The other captain accepts them, or disputes them if something is wrong. The result counts once it&apos;s accepted, or after {CONFIRM_HOURS} hours if nobody answers.</li>
           </ol>
           <p className="mt-3 text-sm text-slate-500">Short a player, or the other team didn&apos;t show? Contact the office at <a href="mailto:team@purepickleball.com" className="text-brand-700 underline">team@purepickleball.com</a>.</p>
         </details>
@@ -83,6 +111,7 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
           {fixtures.map((f) => {
             // Usually one team; both when an Academy team's two squads meet.
             const mine = [f.homeTeamId, f.awayTeamId].filter((id): id is string => !!id && myTeamIds.has(id));
+            const run = mine.filter((id) => runs.has(id));
             const myTeamId = mine[0] ?? null;
             const rotation = f.matchType === ROTATION_TYPE;
             const names = new Map([...(f.homeTeam?.members ?? []), ...(f.awayTeam?.members ?? [])].map((m) => [m.personId, `${m.person.firstName} ${m.person.lastName}`]));
@@ -106,6 +135,8 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
 
             const proposedByMe = f.scoreStatus === "PROPOSED" && mine.every((id) => id === f.scoreProposedById);
             const proposedByOpp = f.scoreStatus === "PROPOSED" && !!f.scoreProposedById && mine.some((id) => id !== f.scoreProposedById);
+            const canAnswer = proposedByOpp && run.some((id) => id !== f.scoreProposedById);
+            const captains = rotation && ([[homeName, f.homeTeam], [awayName, f.awayTeam]] as const).map(([n, t]) => `${n}: ${t?.teamContact ? publicPlayerName(t.teamContact) : "none yet"}`).join(" · ");
             const finalized = f.status === "COMPLETED" || f.scoreStatus === "ACCEPTED";
             const forfeited = f.status === "FORFEITED";
 
@@ -120,18 +151,19 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
                       {leagueWeekText(f.weekNumber, f.matchType)} · {fixtureWhen(f)} · {f.facility?.name ?? "location TBD"} · {f.courtAllocation ?? "courts TBD"}
                     </p>
                     <p className="mt-0.5 text-xs text-slate-400">{cfg.label} · {describeScoring(fmt)}</p>
+                    {captains && <p className="mt-0.5 text-xs text-slate-500">Captains — {captains}</p>}
                   </div>
                   <div className="flex items-center gap-2">
                     <StatusBadge status={f.status} />
                     {proposedByMe && <span className="badge bg-amber-100 text-amber-800">awaiting {oppName}</span>}
-                    {proposedByOpp && <span className="badge bg-amber-100 text-amber-800">needs your OK</span>}
+                    {proposedByOpp && <span className="badge bg-amber-100 text-amber-800">{canAnswer ? "needs your OK" : "waiting for your captain"}</span>}
                     {finalized && <span className="badge bg-emerald-100 text-emerald-800">final</span>}
                   </div>
                 </div>
 
-                {rotation && !forfeited && !finalized && f.scoreStatus !== "PROPOSED" && (
+                {rotation && run.length > 0 && !forfeited && !finalized && f.scoreStatus !== "PROPOSED" && (
                   <div className="grid gap-3 lg:grid-cols-2">
-                    {mine.map((id) => {
+                    {run.map((id) => {
                       const home = id === f.homeTeamId;
                       const team = home ? f.homeTeam : f.awayTeam;
                       return (
@@ -151,14 +183,14 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
                   <ScoreReadout scoreLines={scoreLines} homeName={homeName} awayName={awayName} />
                 ) : proposedByMe ? (
                   <div className="rounded-lg bg-amber-50 px-3 py-3 text-sm text-amber-900">
-                    You submitted these scores — waiting for <span className="font-medium">{oppName}</span> to accept.{deadline && <> If nobody disputes them, they become final {deadline}.</>}
+                    {run.length ? "You" : "Your captain"} submitted these scores — waiting for <span className="font-medium">{oppName}</span> to accept.{deadline && <> If nobody disputes them, they become final {deadline}.</>}
                     <ScoreReadout scoreLines={scoreLines} homeName={homeName} awayName={awayName} className="mt-2" />
                   </div>
                 ) : proposedByOpp ? (
                   <div className="space-y-3">
                     <p className="text-sm text-slate-600"><span className="font-medium">{oppName}</span> entered these scores. Accept them to make the result final, or dispute if they&apos;re wrong.{deadline && <> If nobody answers, they become final {deadline}.</>}</p>
                     <ScoreReadout scoreLines={scoreLines} homeName={homeName} awayName={awayName} />
-                    <div className="flex flex-wrap gap-2">
+                    {!canAnswer ? <p className="text-sm text-slate-500">Your captain accepts or disputes them.</p> : <div className="flex flex-wrap gap-2">
                       <form method="POST" action="/api/console/league">
                         <input type="hidden" name="ticket" value={ticket} />
                         <input type="hidden" name="op" value="acceptScores" />
@@ -178,8 +210,10 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
                           <button className="btn-secondary w-full text-sm text-rose-700 ring-rose-200 hover:bg-rose-50">Submit dispute</button>
                         </form>
                       </details>
-                    </div>
+                    </div>}
                   </div>
+                ) : !run.length ? (
+                  <MatchSheet scoreLines={scoreLines} />
                 ) : (
                   <ScoreEntry collapsed={rotation && upcoming && f.scoreStatus !== "DISPUTED"}>
                   <CoachScoreForm
@@ -193,7 +227,7 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
                     returnTo={returnTo}
                     rotation={rotation}
                     locked={rotation && upcoming}
-                    as={mine.length > 1 ? mine.map((id) => ({ id, name: id === f.homeTeamId ? homeName : awayName })) : []}
+                    as={run.length > 1 ? run.map((id) => ({ id, name: id === f.homeTeamId ? homeName : awayName })) : []}
                   />
                   </ScoreEntry>
                 )}
@@ -203,6 +237,21 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
         </div>
       )}
     </div>
+  );
+}
+
+// Who plays whom, for players and parents following along.
+function MatchSheet({ scoreLines }: { scoreLines: ScoreLine[] }) {
+  if (!scoreLines.some((l) => l.homePair || l.awayPair)) return <p className="text-sm text-slate-400">Line-ups aren&apos;t in yet. Captains submit them.</p>;
+  return (
+    <ul className="divide-y divide-slate-100 text-sm">
+      {scoreLines.map((l) => (
+        <li key={l.lineNumber} className="py-1.5">
+          <span className="block text-xs text-slate-400">{l.title}</span>
+          <span className="text-slate-700">{l.homePair ?? "Line-up to come"} <span className="text-slate-400">vs</span> {l.awayPair ?? "Line-up to come"}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

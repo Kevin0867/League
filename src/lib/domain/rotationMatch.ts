@@ -15,9 +15,52 @@ import {
 // the 8-player Academy teams, scheduling their home-and-away matches, and keeping
 // each match's six lines in step with the submitted line-ups.
 
-/** Teams this person can run matches for: the ones they coach, any outside team
- *  they are the contact (captain) for, and — in a rotation season, where players
- *  run their own matches — every ACP team they or a child of theirs plays on. */
+/** Teams whose matches this person runs — line-ups, scores, accepting or disputing
+ *  the other team's: the ones they captain (Team.teamContact) or coach. */
+export async function runnerTeamIds(personId: string | null | undefined): Promise<string[]> {
+  if (!personId) return [];
+  const teams = await prisma.team.findMany({
+    where: { OR: [{ teamContactId: personId }, { coach: { personId } }, { assistantCoaches: { some: { coach: { personId } } } }] },
+    select: { id: true },
+  });
+  return teams.map((t) => t.id);
+}
+
+export type CaptainChoice = { id: string; name: string };
+
+/** Who can captain each team. League matches have no coach or staff there, so a
+ *  captain is an adult: a player, or the parent of a player under 18. */
+export async function captainChoices(teamIds: string[]): Promise<Map<string, CaptainChoice[]>> {
+  const adult = { select: { id: true, firstName: true, lastName: true } } as const;
+  const members = await prisma.teamMember.findMany({
+    where: { teamId: { in: teamIds } },
+    select: { teamId: true, person: { select: { id: true, firstName: true, lastName: true, isMinor: true, coach: { select: { id: true } }, guardian: adult } } },
+    orderBy: { person: { firstName: "asc" } },
+  });
+  const out = new Map<string, CaptainChoice[]>(teamIds.map((id) => [id, []]));
+  for (const { teamId, person: p } of members) {
+    const list = out.get(teamId)!;
+    const pick = p.isMinor
+      ? p.guardian && { id: p.guardian.id, name: `${p.guardian.firstName} ${p.guardian.lastName} (${p.firstName}'s parent)` }
+      : p.coach ? null : { id: p.id, name: `${p.firstName} ${p.lastName}` };
+    if (pick && !list.some((c) => c.id === pick.id)) list.push(pick);
+  }
+  return out;
+}
+
+/** Take the captaincy off anyone no longer on their squad (moved between A and B,
+ *  or left). Returns the squads that lost their captain. */
+export async function clearStaleCaptains(acpSeasonId: string): Promise<string[]> {
+  const squads = await prisma.team.findMany({ where: { seasonId: acpSeasonId, origin: "ACP_SQUAD", teamContactId: { not: null } }, select: { id: true, name: true, teamContactId: true } });
+  if (!squads.length) return [];
+  const choices = await captainChoices(squads.map((s) => s.id));
+  const stale = squads.filter((s) => !choices.get(s.id)!.some((c) => c.id === s.teamContactId));
+  if (stale.length) await prisma.team.updateMany({ where: { id: { in: stale.map((s) => s.id) } }, data: { teamContactId: null } });
+  return stale.map((s) => s.name);
+}
+
+/** Teams this person can follow matches for: the ones they run, and — in a rotation
+ *  season — every ACP team they or a child of theirs plays on. */
 export async function matchTeamIdsForPerson(personId: string | null | undefined): Promise<string[]> {
   if (!personId) return [];
   const teams = await prisma.team.findMany({
@@ -124,7 +167,7 @@ export async function syncSquads(acpSeasonId: string, actorId: string | null, { 
           data: {
             ...parts, name: teamDisplayName(parts), seasonId: acp.id, origin: "ACP_SQUAD", parentTeamId: p.id, isTest: p.isTest,
             divisionId: (p.division && divisionByName.get(p.division.name)) ?? null,
-            levelBand: p.levelBand, gender: p.gender, coachId: p.coachId, teamContactId: p.teamContactId, facilityId: p.facilityId,
+            levelBand: p.levelBand, gender: p.gender, coachId: p.coachId, facilityId: p.facilityId,
             members: { create: split[i].map((x) => ({ personId: x.id, roleOnTeam: x.role })) },
             assistantCoaches: { create: p.assistantCoaches.map((a) => ({ coachId: a.coachId })) },
             leagueEntries: { create: { seasonId: acp.id } },
@@ -140,8 +183,8 @@ export async function syncSquads(acpSeasonId: string, actorId: string | null, { 
     // squad may play its home matches somewhere other than where it practises.
     const coaches = p.assistantCoaches.map((a) => a.coachId).sort().join();
     for (const s of squads) {
-      if (s.coachId !== p.coachId || s.teamContactId !== p.teamContactId || (!s.facilityId && p.facilityId)) {
-        await prisma.team.update({ where: { id: s.id }, data: { coachId: p.coachId, teamContactId: p.teamContactId, facilityId: s.facilityId ?? p.facilityId } });
+      if (s.coachId !== p.coachId || (!s.facilityId && p.facilityId)) {
+        await prisma.team.update({ where: { id: s.id }, data: { coachId: p.coachId, facilityId: s.facilityId ?? p.facilityId } });
       }
       if (s.assistantCoaches.map((a) => a.coachId).sort().join() !== coaches) {
         await prisma.teamCoach.deleteMany({ where: { teamId: s.id } });
@@ -171,6 +214,7 @@ export async function syncSquads(acpSeasonId: string, actorId: string | null, { 
       if (!known.has(m.id)) out.added++;
     }
   }
+  await clearStaleCaptains(acpSeasonId);
   return out;
 }
 
@@ -190,7 +234,7 @@ export async function syncAllSquads(): Promise<void> {
  * coaches have seen them play. Skips a team as soon as either squad has a line-up
  * in. `unrated` names teams with a player who has no rating to rank by.
  */
-export async function rebalanceSquads(acpSeasonId: string): Promise<{ balanced: number; locked: string[]; unrated: string[] }> {
+export async function rebalanceSquads(acpSeasonId: string): Promise<{ balanced: number; locked: string[]; unrated: string[]; captainless: string[] }> {
   const squads = await prisma.team.findMany({
     where: { seasonId: acpSeasonId, origin: "ACP_SQUAD", leagueEntries: { some: { seasonId: acpSeasonId } } },
     include: { members: { include: { person: { select: { duprRating: true } } } } },
@@ -201,7 +245,7 @@ export async function rebalanceSquads(acpSeasonId: string): Promise<{ balanced: 
     select: { homeTeamId: true, awayTeamId: true, lines: { select: { homePlayer1Id: true, awayPlayer1Id: true } } },
   });
   const started = new Set(used.flatMap((f) => [f.lines.some((l) => l.homePlayer1Id) ? f.homeTeamId : null, f.lines.some((l) => l.awayPlayer1Id) ? f.awayTeamId : null]));
-  const res = { balanced: 0, locked: [] as string[], unrated: [] as string[] };
+  const res = { balanced: 0, locked: [] as string[], unrated: [] as string[], captainless: [] as string[] };
   for (const parentId of new Set(squads.map((s) => s.parentTeamId))) {
     const pair = squads.filter((s) => s.parentTeamId === parentId);
     if (!parentId || pair.length !== 2) continue;
@@ -211,6 +255,7 @@ export async function rebalanceSquads(acpSeasonId: string): Promise<{ balanced: 
     await prisma.$transaction(split.flatMap((list, i) => list.filter((m) => m.teamId !== pair[i].id).map((m) => prisma.teamMember.update({ where: { id: m.id }, data: { teamId: pair[i].id } }))));
     res.balanced++;
   }
+  res.captainless = await clearStaleCaptains(acpSeasonId);
   return res;
 }
 
