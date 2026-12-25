@@ -8,6 +8,7 @@ import { kotcStandings } from "@/lib/domain/bracketKotc";
 import { mintConsoleTicket } from "@/lib/auth";
 import { formatDateTime12 } from "@/lib/time";
 import { requireAdmin } from "@/lib/rbac";
+import { ConfirmSubmit } from "@/components/ConfirmSubmit";
 import { MIN_MATCHES_FOR_CHAMPIONSHIP, ROTATION_TYPE, matchesPlayedByPlayer } from "@/lib/domain/rotation";
 import { isRotation } from "@/lib/domain/seasonCalendar";
 
@@ -20,6 +21,7 @@ const ERR_MESSAGES: Record<string, string> = {
   match: "Match not found.",
   teams: "Both teams must be set before recording a result.",
   winner: "Winner must be one of the two teams.",
+  notout: "That team is already eligible.",
 };
 
 export default async function ChampionshipPage({
@@ -61,6 +63,9 @@ export default async function ChampionshipPage({
       )}
       {sp.ok === "result" && (
         <div className="rounded-lg bg-emerald-50 px-4 py-2 text-sm text-emerald-800">Result recorded.</div>
+      )}
+      {sp.ok === "restored" && (
+        <div className="rounded-lg bg-emerald-50 px-4 py-2 text-sm text-emerald-800">Team allowed back in. Redraw the bracket if it&apos;s already drawn.</div>
       )}
       {sp.ok === "start" && (
         <div className="rounded-lg bg-emerald-50 px-4 py-2 text-sm text-emerald-800">Tournament start time saved.</div>
@@ -168,6 +173,22 @@ export default async function ChampionshipPage({
                   </button>
                 </form>
               </div>
+              {eligible < d.teams.length && (
+                <ul className="mb-4 space-y-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+                  {d.teams.filter((t) => !t.champEligible).map((t) => (
+                    <li key={t.id} className="flex flex-wrap items-center justify-between gap-2">
+                      <span>{t.name} is out: {t.forfeitCount} forfeited matches.</span>
+                      <ConfirmSubmit
+                        action="/api/console/championship"
+                        fields={{ ticket, op: "restoreTeam", teamId: t.id }}
+                        label="Allow back in"
+                        confirm={`Let ${t.name} play in the championships? The Academy Director and the COO both need to agree to this exception.`}
+                        className="btn-secondary text-xs"
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
               {matches.some((m) => m.bracket === "KOTC") && (() => {
                 const { table, king } = kotcStandings(matches);
                 return (
