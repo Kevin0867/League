@@ -92,7 +92,7 @@ function SpringTerms() {
         automatically. Please update your card within seven days, or contact us.
       </Item>
       <Item>
-        <strong>Withdrawing before February 1:</strong> full refund of the season fee.
+        <strong>Withdrawing before February 1:</strong> full refund, including the shirt and its sales tax.
       </Item>
       <Item>
         <strong>Withdrawing on or after February 1:</strong> contact us. We review each request, including injury and

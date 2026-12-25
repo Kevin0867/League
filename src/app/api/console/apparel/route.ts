@@ -27,10 +27,11 @@ export async function POST(req: Request) {
     const to = String(formData.get("to") ?? "");
     if (!STATUSES.has(from) || !STATUSES.has(to)) return back("?err=fields");
     // Only paid orders are fulfilled — including a payment plan whose first
-    // installment (which carries the apparel charge) has cleared.
+    // installment (which carries the apparel charge) has cleared. A refunded
+    // plan is not: its shirt was refunded too.
     const ids = (
       await prisma.apparelOrderItem.findMany({
-        where: { fulfillment: from, payment: { OR: [{ status: "PAID" }, { installmentPlan: true, installmentsPaid: { gte: 1 } }] } },
+        where: { fulfillment: from, payment: { OR: [{ status: "PAID" }, { installmentPlan: true, installmentsPaid: { gte: 1 }, status: { not: "REFUNDED" } }] } },
         select: { id: true },
       })
     ).map((r) => r.id);
