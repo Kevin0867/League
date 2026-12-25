@@ -3,6 +3,7 @@
 export const MATCH_OK: Record<string, string> = {
   setRotationLineup: "Line-up saved.",
   setCaptain: "Captain saved.",
+  unfinished: "Completed games saved. The office will arrange a day to finish the match.",
   proposeScores: "Scores submitted for the other team to accept.",
   acceptScores: "Scores accepted — result is final.",
   disputeScores: "Scores disputed. The office will confirm the official result.",
@@ -12,7 +13,8 @@ export const MATCH_ERRORS: Record<string, string> = {
   auth: "You don't have access to do that.",
   nofixture: "Match not found.",
   noteam: "Pick a team.",
-  sixgames: "Enter all six games.",
+  sixgames: "Enter all six games. If the match was stopped early, tick the box for that and leave the unplayed games blank.",
+  nogames: "Enter at least one completed game. If none were finished, contact the office to reschedule.",
   badscore: "Check the scores.",
   coachplayer: "Coaches can't play in ACP matches. Choose another player.",
   lineupfirst: "Submit your line-up before the scores.",

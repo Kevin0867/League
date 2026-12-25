@@ -8,9 +8,11 @@ type Initial = { line: number; home: number | null; away: number | null; homePai
 /**
  * The six games of a rotation match, one score each. Checks every score as it's
  * typed (to 11, win by 2) and blocks the form until all six are finished games,
- * so nobody loses twelve numbers to a server-side rejection.
+ * so nobody loses twelve numbers to a server-side rejection. Ticking `unfinishedLabel`
+ * lets games that weren't completed stay blank.
  */
-export function RotationScoreFields({ initial, homeName, awayName }: { initial: Initial[]; homeName: string; awayName: string }) {
+export function RotationScoreFields({ initial, homeName, awayName, unfinishedLabel }: { initial: Initial[]; homeName: string; awayName: string; unfinishedLabel?: string }) {
+  const [unfinished, setUnfinished] = useState(false);
   const start = (l: number) => initial.find((x) => x.line === l);
   const [scores, setScores] = useState<Record<number, [string, string]>>(() =>
     Object.fromEntries(ROTATION_SLOTS.map((s) => [s.line, [start(s.line)?.home?.toString() ?? "", start(s.line)?.away?.toString() ?? ""]]))
@@ -38,7 +40,7 @@ export function RotationScoreFields({ initial, homeName, awayName }: { initial: 
               const box = (side: 0 | 1, value: string, team: string) => (
                 <input
                   name={`l${s.line}_g1_${side === 0 ? "h" : "a"}`}
-                  type="number" inputMode="numeric" min={0} max={99} required value={value}
+                  type="number" inputMode="numeric" min={0} max={99} required={!unfinished || h !== "" || a !== ""} value={value}
                   onChange={(e) => set(s.line, side, e.target.value)}
                   ref={(el) => el?.setCustomValidity(side === 1 && err ? `Court ${s.court}: ${err}.` : "")}
                   className={`input w-16 shrink-0 px-2 py-1 text-center ${err ? "border-rose-400" : ""}`}
@@ -59,6 +61,12 @@ export function RotationScoreFields({ initial, homeName, awayName }: { initial: 
           </div>
         </fieldset>
       ))}
+      {unfinishedLabel && (
+        <label className="flex items-start gap-2 text-sm text-slate-600">
+          <input type="checkbox" name="unfinished" value="1" checked={unfinished} onChange={(e) => setUnfinished(e.target.checked)} className="mt-0.5 h-4 w-4" />
+          <span>{unfinishedLabel}</span>
+        </label>
+      )}
       <p className="text-sm text-slate-600" aria-live="polite">
         Games: <span className="font-semibold text-slate-900">{homeName} {home}</span> – <span className="font-semibold text-slate-900">{away} {awayName}</span>
         {home + away === 6 && home === away && <span className="ml-2 text-slate-500">(a tie)</span>}

@@ -12,6 +12,7 @@ const STATUSES = ["SCHEDULED", "CONFIRMED", "RESCHEDULED", "COMPLETED", "FORFEIT
 // A small chip for the score-acceptance state, shown beside the status badge.
 function ScoreChip({ scoreStatus }: { scoreStatus: string }) {
   if (scoreStatus === "PROPOSED") return <span className="badge bg-amber-100 text-amber-800">scores pending</span>;
+  if (scoreStatus === "UNFINISHED") return <span className="badge bg-amber-100 text-amber-800">not finished</span>;
   if (scoreStatus === "DISPUTED") return <span className="badge bg-rose-100 text-rose-800">disputed</span>;
   return null;
 }

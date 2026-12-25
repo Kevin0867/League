@@ -95,6 +95,7 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
             <li>Play three rounds on two courts: six games to 11, win by 2, side-out scoring.</li>
             <li>One captain enters all six scores.</li>
             <li>The other captain accepts them, or disputes them if something is wrong. The result counts once it&apos;s accepted, or after {CONFIRM_HOURS} hours if nobody answers.</li>
+            <li>If rain or an injury stops the match, enter the completed games and tick &ldquo;We couldn&apos;t finish.&rdquo; The office arranges a day to play the rest. If that isn&apos;t possible, only the completed games count.</li>
           </ol>
           <p className="mt-3 text-sm text-slate-500">Short a player, or the other team didn&apos;t show? Contact the office at <a href="mailto:team@purepickleball.com" className="text-brand-700 underline">team@purepickleball.com</a>.</p>
         </details>
@@ -161,7 +162,7 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
                   </div>
                 </div>
 
-                {rotation && run.length > 0 && !forfeited && !finalized && f.scoreStatus !== "PROPOSED" && (
+                {rotation && run.length > 0 && !forfeited && !finalized && !["PROPOSED", "UNFINISHED"].includes(f.scoreStatus) && (
                   <div className="grid gap-3 lg:grid-cols-2">
                     {run.map((id) => {
                       const home = id === f.homeTeamId;
@@ -177,6 +178,9 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
                   </div>
                 )}
 
+                {f.scoreStatus === "UNFINISHED" && !forfeited && !finalized && (
+                  <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">This match wasn&apos;t finished. The completed games are saved, and the office will arrange a day to play the rest. If that isn&apos;t possible, only the completed games count.</p>
+                )}
                 {forfeited ? (
                   <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-500">This match was recorded as a forfeit. Contact the office with any questions.</p>
                 ) : finalized ? (
@@ -337,6 +341,7 @@ function CoachScoreForm({
           <RotationScoreFields
             homeName={homeName}
             awayName={awayName}
+            unfinishedLabel={locked ? undefined : "We couldn't finish. Leave the games you didn't complete blank."}
             initial={scoreLines.map((l) => ({ line: l.lineNumber, home: l.games[0]?.homeScore ?? null, away: l.games[0]?.awayScore ?? null, homePair: l.homePair ?? null, awayPair: l.awayPair ?? null }))}
           />
         </>
