@@ -729,8 +729,9 @@ export async function POST(req: Request) {
     // is fixed, so four names fill all six games.
     case "setRotationLineup": {
       const teamId = String(formData.get("teamId") ?? "");
-      const fixture = await prisma.fixture.findUnique({ where: { id: fixtureId }, select: { matchType: true, homeTeamId: true, awayTeamId: true } });
+      const fixture = await prisma.fixture.findUnique({ where: { id: fixtureId }, select: { matchType: true, homeTeamId: true, awayTeamId: true, forfeitedById: true } });
       if (!fixture || fixture.matchType !== ROTATION_TYPE) return back("?err=nofixture");
+      if (fixture.forfeitedById && fixture.forfeitedById === teamId) return back("?err=lineuplocked");
       const side = teamId === fixture.homeTeamId ? "HOME" : teamId === fixture.awayTeamId ? "AWAY" : null;
       if (!teamId || !side) return back("?err=noteam");
       const four = [1, 2, 3, 4].map((n) => String(formData.get(`p${n}`) ?? "").trim());

@@ -104,7 +104,7 @@ export default async function ChampionshipPage({
           <summary className="cursor-pointer font-semibold text-slate-900">
             Player eligibility <span className="ml-1 text-sm font-normal text-slate-500">— {MIN_MATCHES_FOR_CHAMPIONSHIP} of 5 regular-season matches needed</span>
           </summary>
-          <p className="mt-1 text-sm text-slate-500">Counted from the line-ups on completed matches. The Commissioner can make exceptions; this list doesn&apos;t block anyone.</p>
+          <p className="mt-1 text-sm text-slate-500">Counted from the line-ups on completed matches, and on matches the other team forfeited. The Commissioner can make exceptions; this list doesn&apos;t block anyone.</p>
           <div className="mt-3 grid gap-4 sm:grid-cols-2">
             {eligibility.map((t) => (
               <div key={t.teamId} className="rounded-lg border border-slate-200 p-3 text-sm">
@@ -254,7 +254,7 @@ async function championshipEligibility(seasonIds: string[]) {
       select: { id: true, name: true, members: { select: { personId: true, person: { select: { firstName: true, lastName: true } } } } },
       orderBy: { name: "asc" },
     }),
-    prisma.fixture.findMany({ where: { seasonId: { in: seasonIds }, matchType: ROTATION_TYPE, status: "COMPLETED" }, include: { lines: true } }),
+    prisma.fixture.findMany({ where: { seasonId: { in: seasonIds }, matchType: ROTATION_TYPE, status: { in: ["COMPLETED", "FORFEITED"] } }, include: { lines: true } }),
   ]);
   return teams.map((t) => {
     const played = matchesPlayedByPlayer(t.id, fixtures);
