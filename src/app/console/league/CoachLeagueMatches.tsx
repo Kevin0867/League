@@ -97,7 +97,7 @@ export async function CoachLeagueMatches({ personId, ticket, returnTo = "/consol
           <summary className="cursor-pointer font-semibold text-slate-900">How to run your match</summary>
           <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-sm text-slate-600">
             <li>Before the match, each captain picks four players and numbers them 1 to 4. If the other team forfeits, those four still get credit for the match toward the championships.</li>
-            <li>Short a player? Add a substitute under your line-up. Subs play free. You certify their rating, and they&apos;re cleared right away if it fits your division and their waiver is signed. Otherwise the Commissioner decides.</li>
+            <li>Short a player? Add a substitute under your line-up. Subs play free. You certify their rating, and they&apos;re cleared right away if it fits your division and their waiver is signed. Otherwise the Commissioner decides. The match counts toward the sub&apos;s own championship eligibility.</li>
             <li>Partners change every round. Once both line-ups are in, each game below shows who plays whom, on which court.</li>
             <li>Play three rounds on two courts: six games to 11, win by 2, side-out scoring.</li>
             <li>One captain enters all six scores.</li>

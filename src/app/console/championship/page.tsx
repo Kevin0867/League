@@ -109,7 +109,7 @@ export default async function ChampionshipPage({
           <summary className="cursor-pointer font-semibold text-slate-900">
             Player eligibility <span className="ml-1 text-sm font-normal text-slate-500">— {MIN_MATCHES_FOR_CHAMPIONSHIP} of 5 regular-season matches needed</span>
           </summary>
-          <p className="mt-1 text-sm text-slate-500">Counted from the line-ups on completed matches, and on matches the other team forfeited. The Commissioner can make exceptions; this list doesn&apos;t block anyone.</p>
+          <p className="mt-1 text-sm text-slate-500">Every completed match a player was in counts, including as a substitute, and so do matches the other team forfeited. The Commissioner can make exceptions; this list doesn&apos;t block anyone.</p>
           <div className="mt-3 grid gap-4 sm:grid-cols-2">
             {eligibility.map((t) => (
               <div key={t.teamId} className="rounded-lg border border-slate-200 p-3 text-sm">
@@ -266,19 +266,20 @@ export default async function ChampionshipPage({
   );
 }
 
-// Matches played per player for each ACP team in these seasons.
+// Matches each ACP player has this season, for whichever team, listed by team.
 async function championshipEligibility(seasonIds: string[]) {
   if (!seasonIds.length) return [];
   const [teams, fixtures] = await Promise.all([
     prisma.team.findMany({
       where: { seasonId: { in: seasonIds }, leagueEntries: { some: { seasonId: { in: seasonIds } } } },
-      select: { id: true, name: true, members: { select: { personId: true, person: { select: { firstName: true, lastName: true } } } } },
+      select: { id: true, name: true, seasonId: true, members: { select: { personId: true, person: { select: { firstName: true, lastName: true } } } } },
       orderBy: { name: "asc" },
     }),
     prisma.fixture.findMany({ where: { seasonId: { in: seasonIds }, matchType: ROTATION_TYPE, status: { in: ["COMPLETED", "FORFEITED"] } }, include: { lines: true } }),
   ]);
+  const playedIn = new Map(seasonIds.map((id) => [id, matchesPlayedByPlayer(fixtures.filter((f) => f.seasonId === id))]));
   return teams.map((t) => {
-    const played = matchesPlayedByPlayer(t.id, fixtures);
+    const played = playedIn.get(t.seasonId) ?? new Map<string, number>();
     const players = t.members
       .map((m) => ({ id: m.personId, name: `${m.person.firstName} ${m.person.lastName}`, played: played.get(m.personId) ?? 0 }))
       .sort((a, b) => b.played - a.played || a.name.localeCompare(b.name));
