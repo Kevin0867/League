@@ -86,10 +86,10 @@ const REMINDABLE_CATEGORIES = ["PLAYER_FEE", "ALA_CARTE", "CUSTOM", "ACP_ENTRY",
 // lesson, an ACP entry, a custom charge — gets the single "Pay now" template,
 // so a $20 lesson never receives a "your season fee reserves a place on a team,
 // pay in 3 installments" email.
-function reminderEmailFor(
+async function reminderEmailFor(
   pay: { id: string; amountCents: number; description: string | null; category: string },
   person: { firstName: string }
-): { subject: string; text: string; html: string; sms: string } {
+): Promise<{ subject: string; text: string; html: string; sms: string }> {
   if (pay.category === "PLAYER_FEE") {
     return paymentRequestEmail({
       name: person.firstName,
@@ -285,7 +285,7 @@ export async function POST(req: Request) {
       if (!pay.partyId) { tally.skipped++; if (!tally.reason) tally.reason = "a charge had no payer on file"; continue; }
       const person = await prisma.person.findUnique({ where: { id: pay.partyId } });
       if (!person) { tally.skipped++; if (!tally.reason) tally.reason = "a payer record was missing"; continue; }
-      const email = reminderEmailFor(pay, person);
+      const email = await reminderEmailFor(pay, person);
       // Resend goes by email + text (no new in-app announcement — re-nudging
       // shouldn't pile up duplicates in the portal).
       const res = await dispatchMessage({
@@ -329,7 +329,7 @@ export async function POST(req: Request) {
       if (!pay.partyId) { tally.skipped++; if (!tally.reason) tally.reason = "a charge had no payer on file"; continue; }
       const person = await prisma.person.findUnique({ where: { id: pay.partyId } });
       if (!person) { tally.skipped++; if (!tally.reason) tally.reason = "a payer record was missing"; continue; }
-      const email = reminderEmailFor(pay, person);
+      const email = await reminderEmailFor(pay, person);
       // Prepend the urgent note (if any) to each channel so it leads the message.
       const text = note ? `${note}\n\n${email.text}` : email.text;
       const sms = note ? `${note} ${email.sms}`.slice(0, 480) : email.sms;
@@ -401,7 +401,7 @@ export async function POST(req: Request) {
         prisma.payment.findUnique({ where: { id: res.paymentId } }),
       ]);
       if (payer && payment) {
-        const email = paymentRequestEmail({ name: payer.firstName, amountCents: payment.amountCents, description: payment.description ?? `${r.season?.name ?? "Season"} season fee`, paymentId: payment.id });
+        const email = await paymentRequestEmail({ name: payer.firstName, amountCents: payment.amountCents, description: payment.description ?? `${r.season?.name ?? "Season"} season fee`, paymentId: payment.id });
         await dispatchMessage({
           senderId: actor.userId, seasonId: r.seasonId, audienceType: "SINGLE_PERSON", audienceRef: res.payerId,
           channels: ["IN_APP", "EMAIL", "SMS"], triggerType: "PAYMENT_REQUEST", subject: email.subject, body: email.text, html: email.html, smsBody: email.sms,
@@ -421,7 +421,7 @@ export async function POST(req: Request) {
     if (!me?.email) return NextResponse.redirect(new URL(`/console/payments?err=noemail`, origin), 303);
     const rate = await prisma.rateConfig.findFirst({ orderBy: { createdAt: "desc" } });
     const feeCents = rate?.seasonFeeCents ?? 49500;
-    const sample = paymentRequestEmail({
+    const sample = await paymentRequestEmail({
       name: me.person?.firstName ?? "there",
       amountCents: feeCents,
       description: "Sample — season fee preview",
@@ -492,7 +492,7 @@ export async function POST(req: Request) {
     if (!pay) return backRT("?err=nopayment");
 
     const payer = pay.partyId ? await prisma.person.findUnique({ where: { id: pay.partyId }, select: { firstName: true } }) : null;
-    const email = paymentRequestEmail({ name: payer?.firstName ?? person.firstName, amountCents: pay.amountCents, description: pay.description ?? "Season fee", paymentId: pay.id });
+    const email = await paymentRequestEmail({ name: payer?.firstName ?? person.firstName, amountCents: pay.amountCents, description: pay.description ?? "Season fee", paymentId: pay.id });
     const res = await dispatchMessage({
       senderId: actor.userId, seasonId, audienceType: "SINGLE_PERSON", audienceRef: pid,
       channels: [...channels], triggerType: "PAYMENT_REQUEST",
@@ -653,7 +653,7 @@ export async function POST(req: Request) {
         prisma.payment.findUnique({ where: { id: res.paymentId } }),
       ]);
       if (payer && payment) {
-        const email = paymentRequestEmail({ name: payer.firstName, amountCents: payment.amountCents, description: payment.description ?? `${seasonName} season fee`, paymentId: payment.id });
+        const email = await paymentRequestEmail({ name: payer.firstName, amountCents: payment.amountCents, description: payment.description ?? `${seasonName} season fee`, paymentId: payment.id });
         await dispatchMessage({
           senderId: actor.userId, seasonId: reg.seasonId, audienceType: "SINGLE_PERSON", audienceRef: res.payerId,
           channels: ["IN_APP", "EMAIL", "SMS"], triggerType: "PAYMENT_REQUEST", subject: email.subject, body: email.text, html: email.html, smsBody: email.sms,
@@ -706,7 +706,7 @@ export async function POST(req: Request) {
           prisma.payment.findUnique({ where: { id: paymentId } }),
         ]);
         if (payer && payment) {
-          const email = paymentRequestEmail({ name: payer.firstName, amountCents: payment.amountCents, description: payment.description ?? `${seasonName} season fee`, paymentId: payment.id });
+          const email = await paymentRequestEmail({ name: payer.firstName, amountCents: payment.amountCents, description: payment.description ?? `${seasonName} season fee`, paymentId: payment.id });
           await dispatchMessage({
             senderId: actor.userId, seasonId: reg.seasonId, audienceType: "SINGLE_PERSON", audienceRef: payerId,
             channels: ["IN_APP", "EMAIL", "SMS"], triggerType: "PAYMENT_REQUEST", subject: email.subject, body: email.text, html: email.html, smsBody: email.sms,
@@ -1255,7 +1255,7 @@ export async function POST(req: Request) {
       if (!person || !pay) return NextResponse.redirect(new URL(`/console/registrations/${reg.id}?err=nopayment`, origin), 303);
       // Greet the paying adult (the invoice's party), who may be the guardian.
       const payer = pay.partyId ? await prisma.person.findUnique({ where: { id: pay.partyId }, select: { firstName: true } }) : null;
-      const email = paymentRequestEmail({ name: payer?.firstName ?? person.firstName, amountCents: pay.amountCents, description: pay.description ?? "Season fee", paymentId: pay.id });
+      const email = await paymentRequestEmail({ name: payer?.firstName ?? person.firstName, amountCents: pay.amountCents, description: pay.description ?? "Season fee", paymentId: pay.id });
       // Hand-picked recipients from the detail-page checklist; the list-view
       // quick resend sends to every address on file (picked empty → fan-out).
       const { picked } = await pickedRecipients(personId, fd.getAll("to").map((v) => String(v)));

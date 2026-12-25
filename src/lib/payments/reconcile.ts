@@ -6,7 +6,7 @@ import { audit } from "@/lib/audit";
 import { syncRefundsForCharge } from "@/lib/payments/refunds";
 import { matchFeeByEmailAndAmount, matchFeeByPlayerName, playerNameFromText } from "@/lib/payments/match";
 import { placeTeamRecruitForPayment, placePaidUnplacedRecruits } from "@/lib/domain/openSpots";
-import { SEASON_SUBSCRIPTION_DESCRIPTION } from "@/lib/payments/feeCopy";
+import { seasonSubscriptionDescription } from "@/lib/payments/feeCopy";
 import { pushContactToZoho } from "@/lib/integrations/zoho";
 
 /** Split a Stripe billing name into first/last for Zoho. */
@@ -1009,12 +1009,18 @@ export async function updateSubscriptionDescriptions(): Promise<{
         if (prod && typeof prod !== "string" && prod.name) productSample = prod.name.slice(0, 120);
       }
 
-      if ((s.description ?? "") === SEASON_SUBSCRIPTION_DESCRIPTION) {
+      // Each season has its own interval and make-up policy; plans with no payment
+      // stamp are all Fall 2026.
+      const pay = s.metadata?.paymentId
+        ? await prisma.payment.findUnique({ where: { id: s.metadata.paymentId }, select: { season: { select: { installmentDays: true, practiceMakeups: true } } } })
+        : null;
+      const wording = seasonSubscriptionDescription(pay?.season?.installmentDays ?? 30, !!pay?.season?.practiceMakeups);
+      if ((s.description ?? "") === wording) {
         alreadyOk++;
         continue;
       }
       try {
-        await client.subscriptions.update(s.id, { description: SEASON_SUBSCRIPTION_DESCRIPTION });
+        await client.subscriptions.update(s.id, { description: wording });
         updated++;
       } catch (e) {
         failed++;

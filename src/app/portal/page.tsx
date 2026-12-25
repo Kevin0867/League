@@ -14,7 +14,7 @@ import { STAFF_ONLY_TRIGGERS } from "@/lib/messaging";
 import { Notice } from "@/components/Notice";
 import { ImageUploadForm } from "@/components/ImageUploadForm";
 import { PayButtons } from "./PayButtons";
-import { installmentChargeDates } from "@/lib/payments/receipt";
+import { INSTALLMENT_INTERVAL_DAYS, installmentChargeDates, planChargeDates } from "@/lib/payments/receipt";
 import { decryptField } from "@/lib/crypto";
 import { PortalPersonForm, type PortalPerson } from "@/components/PortalPersonForm";
 import { CopyLink } from "@/components/CopyLink";
@@ -97,6 +97,7 @@ export default async function PortalHome({
           ],
         },
         orderBy: { createdAt: "desc" },
+        include: { season: { select: { installmentDays: true } } },
       })
     : [];
   // An active 3-payment plan (first installment in) is PENDING but NOT "due" —
@@ -436,7 +437,7 @@ export default async function PortalHome({
                   </p>
                   <p className="mt-1.5">
                     <span className="font-medium">3-payment plan:</span>{" "}
-                    {installmentChargeDates(new Date()).map((d, i) => (
+                    {installmentChargeDates(new Date(), p.season?.installmentDays ?? INSTALLMENT_INTERVAL_DAYS).map((d, i) => (
                       <span key={i}>
                         {i > 0 ? " · " : ""}
                         {formatCents(Math.round(p.amountCents / 3))} on {i === 0 ? "today" : formatStamp(d)}
@@ -460,7 +461,7 @@ export default async function PortalHome({
               const per = Math.round(p.amountCents / total);
               const paid = p.installmentsPaid ?? 0;
               const remaining = Math.max(0, total - paid);
-              const dates = installmentChargeDates(p.createdAt);
+              const dates = planChargeDates(p, p.season?.installmentDays ?? INSTALLMENT_INTERVAL_DAYS);
               const nextDate = paid < total ? dates[paid] : null;
               return (
                 <div key={p.id} className="card border-l-4 border-emerald-500">

@@ -16,8 +16,9 @@ export const dynamic = "force-dynamic";
 const SETUP_ROLES = ["ADMIN", "COO", "DIRECTOR"];
 
 // Spring 2027 Academy checkout: every player adds a shirt or tank on top of the
-// fee, taxed at 8.05%. Practices PURE cancels are rescheduled.
-const SPRING_CHECKOUT = { uniformIncluded: false, apparelTaxBps: 805, practiceMakeups: true };
+// fee, taxed at Scottsdale's 8% combined rate. Payment-plan charges fall 14 and 28
+// days after signup. Practices PURE cancels are rescheduled.
+const SPRING_CHECKOUT = { uniformIncluded: false, apparelTaxBps: 800, installmentDays: 14, practiceMakeups: true };
 
 // Divisions published at purepickleball.com/academy. A band is named for its top
 // rating, so "3.5" is 3.0–3.5; the lowest band has no floor and 4.5+ no ceiling.

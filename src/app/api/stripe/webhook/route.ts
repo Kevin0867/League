@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { stripe, isStripeConfigured } from "@/lib/stripe";
 import { audit } from "@/lib/audit";
-import { sendPaymentConfirmation, sendInstallmentReceipt } from "@/lib/payments/receipt";
+import { installmentDaysFor, sendPaymentConfirmation, sendInstallmentReceipt } from "@/lib/payments/receipt";
 import { notifyAdminsPaymentFailed } from "@/lib/payments/adminAlert";
 import { syncRefundsForCharge, paymentForIntent } from "@/lib/payments/refunds";
 import { matchFeeByEmailAndAmount } from "@/lib/payments/match";
@@ -80,6 +80,8 @@ export async function POST(req: Request) {
             where: { id: paymentId },
             data: { stripeSubscriptionId: s.subscription ?? null, method: "STRIPE" },
           });
+          // Today's charge is the first; the other two count from here.
+          await prisma.payment.updateMany({ where: { id: paymentId, installmentStartedAt: null }, data: { installmentStartedAt: new Date() } });
           await audit({ entityType: "Payment", entityId: paymentId, action: "SCHEDULED", summary: "Stripe subscription (3-payment plan) started" });
         } else {
           await prisma.payment.updateMany({
@@ -139,6 +141,7 @@ export async function POST(req: Request) {
             where: { id: payment.id },
             data: {
               installmentsPaid: paidCount,
+              ...(paidCount === 1 && !payment.installmentStartedAt ? { installmentStartedAt: new Date() } : {}),
               ...(done ? { status: "PAID", paidAt: new Date() } : {}),
               stripePaymentIntentId: inv.payment_intent ?? payment.stripePaymentIntentId,
             },
@@ -149,7 +152,7 @@ export async function POST(req: Request) {
           // message reflects "payment N of 3" and when the next one charges —
           // instead of the generic "reserves a place on a team" first-payment copy.
           if (paidCount >= 2) {
-            const nextChargeAt = done ? null : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+            const nextChargeAt = done ? null : new Date(Date.now() + (await installmentDaysFor(payment.seasonId)) * 24 * 60 * 60 * 1000);
             await sendInstallmentReceipt(payment.id, { number: paidCount, total, nextChargeAt }).catch((e) => console.error("installment receipt failed", e));
           }
           if (done) {
@@ -160,8 +163,8 @@ export async function POST(req: Request) {
       break;
     }
     case "invoice.payment_failed": {
-      // An installment charge failed (e.g. a saved card declined at +30 / +60
-      // days). Mark it FAILED and alert every admin so they can follow up.
+      // An installment charge failed (e.g. a saved card declined on the 2nd
+      // or 3rd charge). Mark it FAILED and alert every admin so they can follow up.
       const inv = event.data.object as { subscription?: string; amount_due?: number };
       if (inv.subscription) {
         const payment = await paymentForSubscription(inv.subscription);
