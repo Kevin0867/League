@@ -5,7 +5,7 @@ import { INSTALLMENT_COUNT, INSTALLMENT_INTERVAL_DAYS, sendPaymentConfirmation }
 import { apparelLineItems } from "@/lib/payments/apparel";
 import { audit } from "@/lib/audit";
 import { placeTeamRecruitForPayment } from "@/lib/domain/openSpots";
-import { SEASON_SUBSCRIPTION_DESCRIPTION } from "@/lib/payments/feeCopy";
+import { cancelledPracticeNote, seasonSubscriptionDescription } from "@/lib/payments/feeCopy";
 
 // Shared season-fee checkout. Used by both the authenticated portal (which adds
 // a household authorization check before calling this) and the PUBLIC pay page
@@ -28,7 +28,7 @@ export async function createCheckoutRedirect(opts: {
   simulate?: boolean;
 }): Promise<CheckoutResult> {
   const { paymentId, plan, actorId = null, simulate = false } = opts;
-  const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
+  const payment = await prisma.payment.findUnique({ where: { id: paymentId }, include: { season: { select: { installmentDays: true, practiceMakeups: true } } } });
   if (!payment || payment.direction !== "IN") return { ok: false, error: "notfound" };
   if (payment.status === "PAID") return { ok: false, error: "paid" };
 
@@ -36,6 +36,8 @@ export async function createCheckoutRedirect(opts: {
   // charge — and never installments.
   const isApparelOnly = payment.category === "APPAREL";
   const installments = plan === "installments" && !isApparelOnly;
+  const installmentDays = payment.season?.installmentDays ?? INSTALLMENT_INTERVAL_DAYS;
+  const makeups = !!payment.season?.practiceMakeups;
   const base = appUrl();
   const success = `${base}/pay/success?session_id={CHECKOUT_SESSION_ID}`;
   const cancel = `${base}/pay/${payment.id}?canceled=1`;
@@ -49,7 +51,7 @@ export async function createCheckoutRedirect(opts: {
     ? "Reserves your spot for this session. Your place is confirmed once payment clears."
     : isCustom
     ? "Payment to PURE Academy / Arizona Club Pickleball."
-    : "Your PURE Academy season fee — you're on the team for the season. Individual practices PURE cancels are not refunded or credited.";
+    : `Your PURE Academy season fee — you're on the team for the season. ${cancelledPracticeNote(makeups)}`;
 
   // Dev / unconfigured Stripe, or an explicit admin test — simulate a successful
   // charge, clearly flagged, with no money moved.
@@ -62,6 +64,7 @@ export async function createCheckoutRedirect(opts: {
         installmentsTotal: installments ? INSTALLMENT_COUNT : null,
         // First installment is charged at registration, so it's already 1/3 paid.
         installmentsPaid: installments ? 1 : 0,
+        installmentStartedAt: installments ? new Date() : null,
         status: installments ? "PENDING" : "PAID",
         paidAt: installments ? null : new Date(),
         description: (payment.description ?? "") + " [simulated — Stripe not configured]",
@@ -96,8 +99,8 @@ export async function createCheckoutRedirect(opts: {
 
   try {
     if (installments) {
-      // 3-payment plan anchored at registration: the FIRST charge is taken now at
-      // checkout, then two more every 30 days (≈ +30 and +60 days). The webhook
+      // 3-payment plan: the FIRST charge is taken now at checkout, then two more at
+      // the season's interval (Fall +30/+60 days, Spring +14/+28). The webhook
       // counts each cleared invoice and cancels the subscription after the 3rd.
       const perCharge = Math.round(payment.amountCents / INSTALLMENT_COUNT);
 
@@ -109,7 +112,7 @@ export async function createCheckoutRedirect(opts: {
             price_data: {
               currency: "usd",
               unit_amount: perCharge,
-              recurring: { interval: "day", interval_count: INSTALLMENT_INTERVAL_DAYS },
+              recurring: { interval: "day", interval_count: installmentDays },
               product_data: { name: `${productName} — 3-payment plan` },
             },
           },
@@ -121,7 +124,7 @@ export async function createCheckoutRedirect(opts: {
         // our own confirmation email/text on each charge.
         subscription_data: {
           metadata: { paymentId: payment.id },
-          description: isAlaCarte || isCustom ? productBlurb : SEASON_SUBSCRIPTION_DESCRIPTION,
+          description: isAlaCarte || isCustom ? productBlurb : seasonSubscriptionDescription(installmentDays, makeups),
         },
         metadata: { paymentId: payment.id },
         success_url: success,

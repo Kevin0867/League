@@ -1,6 +1,7 @@
 import "server-only";
 import { prisma } from "@/lib/db";
 import { appUrl } from "@/lib/stripe";
+import { cancelledPracticeNote } from "@/lib/payments/feeCopy";
 import { formatCents } from "@/lib/money";
 import { sendEmail, sendSms } from "@/lib/notify";
 import { coveredIds } from "@/lib/payments/familyFee";
@@ -29,14 +30,27 @@ export const PADEL_LOGO = "/brand/pure-pickleball-padel.png";
 export const INSTALLMENT_COUNT = 3;
 export const INSTALLMENT_INTERVAL_DAYS = 30;
 
-/**
- * The three installment charge dates, anchored at REGISTRATION: the 1st charges
- * that day, the 2nd 30 days later, the 3rd 60 days later.
- */
-export function installmentChargeDates(registeredAt: Date): Date[] {
+/** "30 and 60 days later" / "14 and 28 days later". */
+export const laterChargesText = (days: number): string => `${days} and ${days * 2} days later`;
+
+/** Days between a season's payment-plan charges. */
+export async function installmentDaysFor(seasonId: string | null | undefined): Promise<number> {
+  if (!seasonId) return INSTALLMENT_INTERVAL_DAYS;
+  const s = await prisma.season.findUnique({ where: { id: seasonId }, select: { installmentDays: true } });
+  return s?.installmentDays ?? INSTALLMENT_INTERVAL_DAYS;
+}
+
+/** A plan's charge dates: from the day its first payment was taken (older plans
+ *  didn't record that, so they count from the invoice), at the season's interval. */
+export function planChargeDates(p: { installmentStartedAt?: Date | null; createdAt: Date }, days: number): Date[] {
+  return installmentChargeDates(p.installmentStartedAt ?? p.createdAt, days);
+}
+
+/** The three installment charge dates: the 1st on `start`, then every `days`. */
+export function installmentChargeDates(start: Date, days: number = INSTALLMENT_INTERVAL_DAYS): Date[] {
   return Array.from({ length: INSTALLMENT_COUNT }, (_, i) => {
-    const d = new Date(registeredAt);
-    d.setDate(d.getDate() + i * INSTALLMENT_INTERVAL_DAYS);
+    const d = new Date(start);
+    d.setDate(d.getDate() + i * days);
     return d;
   });
 }
@@ -63,6 +77,7 @@ export type Receipt = {
   plan: "UPFRONT" | "INSTALLMENTS_3";
   paidNow: boolean;
   installments: { amountCents: number; date: string }[];
+  installmentDays: number;
   apparel: { label: string; qty: number; amountCents: number }[];
   apparelTotalCents: number;
   /** Sales tax on apparel only (0 when no apparel). */
@@ -110,14 +125,13 @@ export async function loadReceipt(paymentId: string): Promise<Receipt | null> {
   const apparelTaxTotalCents = apparelTaxCents(apparelTotalCents, payment.season?.apparelTaxBps);
 
   const plan = payment.installmentPlan ? "INSTALLMENTS_3" : "UPFRONT";
-  // Installments are anchored at registration (the payment record's creation),
-  // charging on that day, +30 days, and +60 days.
-  const registeredAt = payment.createdAt ?? new Date();
+  const installmentDays = payment.season?.installmentDays ?? INSTALLMENT_INTERVAL_DAYS;
+  const chargeDates = planChargeDates(payment, installmentDays);
   const installments =
     plan === "INSTALLMENTS_3"
       ? splitInstallments(payment.amountCents).map((amountCents, i) => ({
           amountCents,
-          date: fmtDate(installmentChargeDates(registeredAt)[i]),
+          date: fmtDate(chargeDates[i]),
         }))
       : [];
 
@@ -130,6 +144,7 @@ export async function loadReceipt(paymentId: string): Promise<Receipt | null> {
     plan,
     paidNow: plan === "UPFRONT",
     installments,
+    installmentDays,
     apparel,
     apparelTotalCents,
     apparelTaxCents: apparelTaxTotalCents,
@@ -156,7 +171,7 @@ export function receiptEmailHtml(r: Receipt): string {
         )}</strong></p>`
       : `<p style="margin:0 0 6px;font-size:15px;color:#0f172a"><strong>Total: ${formatCents(
           r.amountCents
-        )}</strong> — 3 payments (today, then 30 and 60 days later)</p>` +
+        )}</strong> — 3 payments (today, then ${laterChargesText(r.installmentDays)})</p>` +
         `<table style="width:100%;border-collapse:collapse;font-size:14px">${r.installments
           .map(
             (p, i) =>
@@ -223,7 +238,7 @@ export function receiptEmailText(r: Receipt): string {
     ...(r.apparel.length ? ["Team apparel:", ...r.apparel.map((a) => `  - ${a.label} — ${a.amountCents === 0 ? "included" : formatCents(a.amountCents)}`), ""] : []),
     r.plan === "UPFRONT"
       ? `Paid in full: ${formatCents(r.amountCents)}`
-      : `Total: ${formatCents(r.amountCents)} in 3 payments — the first today, then 30 and 60 days later (charged automatically):\n` +
+      : `Total: ${formatCents(r.amountCents)} in 3 payments — the first today, then ${laterChargesText(r.installmentDays)} (charged automatically):\n` +
         r.installments.map((p, i) => `  ${i + 1}. ${p.date}${i === 0 ? " (today)" : ""} — ${formatCents(p.amountCents)}`).join("\n"),
     ...(r.apparelTotalCents > 0 ? [`Team apparel: ${formatCents(r.apparelTotalCents)} plus ${formatCents(r.apparelTaxCents)} sales tax, charged with today's payment. Grand total: ${formatCents(r.amountCents + r.apparelTotalCents + r.apparelTaxCents)}`] : []),
     ``,
@@ -249,7 +264,7 @@ export async function sendPaymentConfirmation(paymentId: string) {
  * Confirmation for a LATER installment (payment 2 or 3 of a 3-payment plan).
  * The first payment already sent the full enrollment receipt, and the player is
  * on their team — so these say plainly "this is your Nth of 3 payments," when the
- * next one charges (~30 days out), and that the last one clears them for the
+ * next one charges, and that the last one clears them for the
  * season. Emails + texts the payer; best-effort.
  */
 export async function sendInstallmentReceipt(
@@ -258,7 +273,7 @@ export async function sendInstallmentReceipt(
 ): Promise<void> {
   const payment = await prisma.payment.findUnique({
     where: { id: paymentId },
-    include: { party: true, season: { select: { name: true } } },
+    include: { party: true, season: { select: { name: true, practiceMakeups: true } } },
   });
   if (!payment) return;
   const email = payment.party?.email ?? null;
@@ -273,13 +288,13 @@ export async function sendInstallmentReceipt(
   const seasonName = payment.season?.name ?? "PURE Academy";
   const nextLine = isFinal
     ? "This was your final payment — you're all paid up for the season. 🎉"
-    : `Your next payment (${per}) will be charged automatically about 30 days from now${opts.nextChargeAt ? `, on ${fmtDate(opts.nextChargeAt)}` : ""}.`;
+    : `Your next payment (${per}) will be charged automatically${opts.nextChargeAt ? ` on ${fmtDate(opts.nextChargeAt)}` : ""}.`;
 
   const subject = isFinal
     ? `Final payment received — you're paid in full (${number} of ${total}) · PURE Academy`
     : `Payment ${number} of ${total} received · PURE Academy`;
   const intro = `Hi ${name}, we received your ${ordinal} of ${total} season-fee payments (${per}) for ${seasonName}.`;
-  const footer = `You're already on your team — the 3-payment plan just spreads the season fee across 3 charges. Individual practices PURE cancels are not refunded or credited. Questions? ${SUPPORT_ADDRESS}${SUPPORT_PHONE ? ` or ${SUPPORT_PHONE}` : ""}.`;
+  const footer = `You're already on your team — the 3-payment plan just spreads the season fee across 3 charges. ${cancelledPracticeNote(payment.season?.practiceMakeups)} Questions? ${SUPPORT_ADDRESS}${SUPPORT_PHONE ? ` or ${SUPPORT_PHONE}` : ""}.`;
   const text = `${intro} ${nextLine}\n\n${footer}`;
 
   const base = appUrl();

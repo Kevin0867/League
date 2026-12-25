@@ -1159,6 +1159,8 @@ model Payment {
   /// 3-payment plan; installmentsPaid/Total track how many of the 3 have cleared.
   installmentPlan Boolean @default(false)
   installmentsPaid Int    @default(0)
+  /// When the plan's first payment was taken; later charges count from here.
+  installmentStartedAt DateTime?
   installmentsTotal Int?
 
   /// For a consolidated family season-fee invoice: the player personIds this one
@@ -1342,6 +1344,9 @@ model Season {
 
   /// Sales tax on this season's team apparel, in hundredths of a percent.
   apparelTaxBps Int @default(800)
+
+  /// Days between the three payment-plan charges (30 = +30/+60, 14 = +14/+28).
+  installmentDays Int @default(30)
 
   /// Practices PURE cancels are rescheduled (Spring 2027 on). Off = no make-up.
   practiceMakeups Boolean @default(false)

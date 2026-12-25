@@ -4,7 +4,7 @@ import { requireUser } from "@/lib/rbac";
 import { prisma } from "@/lib/db";
 import { mintConsoleTicket } from "@/lib/auth";
 import { formatCents } from "@/lib/money";
-import { ACADEMY_LOGO, PADEL_LOGO, splitInstallments, INSTALLMENT_COUNT } from "@/lib/payments/receipt";
+import { ACADEMY_LOGO, PADEL_LOGO, splitInstallments, INSTALLMENT_COUNT, installmentDaysFor, laterChargesText } from "@/lib/payments/receipt";
 import { SeasonFeePayForm } from "@/app/pay/[id]/SeasonFeePayForm";
 import { refreshSeasonFeeDescription, explainSeasonFee } from "@/lib/payments/familyFee";
 
@@ -132,6 +132,7 @@ export default async function PayPage({
               players={apparelPlayers}
               itemIncluded={await apparelIncludedIn(payment)}
               taxBps={await apparelTaxBpsFor(payment.seasonId)}
+              installmentDays={await installmentDaysFor(payment.seasonId)}
             />
           </div>
         ) : (
@@ -163,7 +164,7 @@ export default async function PayPage({
                   Pay in {INSTALLMENT_COUNT} — {per} today, then 2 more
                 </span>
                 <span className="block text-xs text-slate-500">
-                  {per} charged today, then two more every 30 days ({INSTALLMENT_COUNT} equal payments).
+                  {per} charged today, then two more {laterChargesText(await installmentDaysFor(payment.seasonId))} ({INSTALLMENT_COUNT} equal payments).
                 </span>
               </button>
             </form>

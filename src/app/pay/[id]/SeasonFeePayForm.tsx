@@ -70,6 +70,7 @@ export function SeasonFeePayForm({
   apparelOnly = false,
   itemIncluded = false,
   taxBps = DEFAULT_APPAREL_TAX_BPS,
+  installmentDays = 30,
 }: {
   paymentId: string;
   seasonFeeCents: number;
@@ -88,6 +89,8 @@ export function SeasonFeePayForm({
   itemIncluded?: boolean;
   /** Apparel sales tax for this season. */
   taxBps?: number;
+  /** Days between payment-plan charges. */
+  installmentDays?: number;
 }) {
   const [lines, setLines] = useState<Line[]>([]);
   // Which plan the buyer picked — drives the card highlight so tapping either
@@ -235,7 +238,7 @@ export function SeasonFeePayForm({
                 Pay in {installmentCount} — {formatCents(perInstallmentCents + apparelCents + taxCents)} today, then 2 more
               </span>
               <span className="block text-xs text-slate-500">
-                The season fee splits into {installmentCount} equal payments 30 days apart{itemIncluded && apparelCents === 0 ? "" : `; apparel${taxCents > 0 ? " and tax are" : " is"} added to today's first payment`}.
+                The season fee splits into {installmentCount} equal payments: today, then {installmentDays} and {installmentDays * 2} days later{itemIncluded && apparelCents === 0 ? "" : `; apparel${taxCents > 0 ? " and tax are" : " is"} added to today's first payment`}.
               </span>
             </button>
 

@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { can } from "@/lib/rbac";
 import { formatCents } from "@/lib/money";
-import { ACADEMY_LOGO, PADEL_LOGO, splitInstallments, INSTALLMENT_COUNT, SUPPORT_ADDRESS, installmentChargeDates } from "@/lib/payments/receipt";
+import { ACADEMY_LOGO, PADEL_LOGO, splitInstallments, INSTALLMENT_COUNT, SUPPORT_ADDRESS, installmentDaysFor, planChargeDates } from "@/lib/payments/receipt";
 import { SeasonFeePayForm } from "./SeasonFeePayForm";
 import { refreshSeasonFeeDescription, explainSeasonFee, type FeeExplanation } from "@/lib/payments/familyFee";
 import { feeStateOf } from "@/lib/domain/feeStatus";
@@ -94,7 +94,7 @@ export default async function PublicPayPage({
             <p className="mt-2 text-slate-500">This fee has already been paid. Thank you!</p>
           </div>
         ) : feeStateOf(payment!) === "subscription" ? (
-          <PlanStatusCard payment={payment!} />
+          <PlanStatusCard payment={payment!} installmentDays={await installmentDaysFor(payment!.seasonId)} />
         ) : payment!.category === "ALA_CARTE" ? (
           <OneOffPayCard payment={payment!} title="Confirm your spot" fallbackDesc="PURE Academy clinic" canceled={canceled} err={err} />
         ) : payment!.category === "CUSTOM" || payment!.category === "ACP_ENTRY" ? (
@@ -102,7 +102,7 @@ export default async function PublicPayPage({
         ) : payment!.category === "APPAREL" ? (
           <ApparelOrderCard payment={payment!} canceled={canceled} err={err} shirtCents={shirtCents} tankCents={tankCents} players={players} testMode={testMode} taxBps={await apparelTaxBpsFor(payment!.seasonId)} />
         ) : (
-          <PayCard payment={payment!} plan={plan} canceled={canceled} err={err} shirtCents={shirtCents} tankCents={tankCents} players={players} testMode={testMode} fee={fee!} itemIncluded={await apparelIncludedIn(payment!)} taxBps={await apparelTaxBpsFor(payment!.seasonId)} />
+          <PayCard payment={payment!} plan={plan} canceled={canceled} err={err} shirtCents={shirtCents} tankCents={tankCents} players={players} testMode={testMode} fee={fee!} itemIncluded={await apparelIncludedIn(payment!)} taxBps={await apparelTaxBpsFor(payment!.seasonId)} installmentDays={await installmentDaysFor(payment!.seasonId)} />
         )}
 
         <p className="mt-6 text-center text-xs text-slate-400">
@@ -118,14 +118,16 @@ export default async function PublicPayPage({
 // again — it auto-charges on schedule. Show the plan status instead.
 function PlanStatusCard({
   payment,
+  installmentDays,
 }: {
-  payment: { amountCents: number; description: string | null; createdAt: Date; installmentsPaid: number; installmentsTotal: number | null };
+  installmentDays: number;
+  payment: { amountCents: number; description: string | null; createdAt: Date; installmentStartedAt: Date | null; installmentsPaid: number; installmentsTotal: number | null };
 }) {
   const total = payment.installmentsTotal ?? INSTALLMENT_COUNT;
   const per = Math.round(payment.amountCents / total);
   const paid = payment.installmentsPaid ?? 0;
   const remaining = Math.max(0, total - paid);
-  const dates = installmentChargeDates(payment.createdAt);
+  const dates = planChargeDates(payment, installmentDays);
   const nextDate = paid < total ? dates[paid] : null;
   return (
     <div className="card">
@@ -297,6 +299,7 @@ function PayCard({
   fee,
   itemIncluded,
   taxBps,
+  installmentDays,
 }: {
   payment: { id: string; amountCents: number; description: string | null; party: { firstName: string } | null };
   plan?: string;
@@ -309,6 +312,7 @@ function PayCard({
   fee: FeeExplanation;
   itemIncluded: boolean;
   taxBps: number;
+  installmentDays: number;
 }) {
   const recommendInstall = plan === "installments";
   const forWho = payment.party?.firstName ? ` for ${payment.party.firstName}` : "";
@@ -373,6 +377,7 @@ function PayCard({
           installmentCount={INSTALLMENT_COUNT}
           players={players}
           itemIncluded={itemIncluded}
+          installmentDays={installmentDays}
           taxBps={taxBps}
           extraFields={testMode ? { test: "1" } : undefined}
         />

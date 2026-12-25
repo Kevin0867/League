@@ -1,6 +1,6 @@
 import "server-only";
 import { prisma } from "@/lib/db";
-import { installmentChargeDates } from "@/lib/payments/receipt";
+import { INSTALLMENT_INTERVAL_DAYS, planChargeDates } from "@/lib/payments/receipt";
 import { phoenixDateInput } from "@/lib/time";
 import { COACH_PER_SESSION_CENTS } from "@/lib/enums";
 import { isSessionComplete } from "@/lib/domain/coachPay";
@@ -98,7 +98,7 @@ async function revenueContributions(): Promise<Contribution[]> {
     stripeChargesSince(sinceUnix).catch(() => null),
     prisma.payment.findMany({
       where: { direction: "IN", status: { in: ["PAID", "PENDING", "REQUESTED"] }, category: { not: "REFUND" } },
-      select: { amountCents: true, status: true, paidAt: true, createdAt: true, installmentPlan: true, installmentsPaid: true, installmentsTotal: true, partyId: true, coveredPersonIds: true, stripeSubscriptionId: true },
+      select: { amountCents: true, status: true, paidAt: true, createdAt: true, installmentPlan: true, installmentsPaid: true, installmentsTotal: true, partyId: true, coveredPersonIds: true, stripeSubscriptionId: true, installmentStartedAt: true, season: { select: { installmentDays: true } } },
     }),
     prisma.payment.findMany({ where: { direction: "IN", status: "PAID", method: "MANUAL", category: { not: "REFUND" } }, select: { amountCents: true, paidAt: true, createdAt: true } }),
     assignedPlayerIds(),
@@ -120,7 +120,7 @@ async function revenueContributions(): Promise<Contribution[]> {
       if (p.installmentPlan) {
         const total = p.installmentsTotal ?? 3;
         const per = Math.round(p.amountCents / total);
-        const dates = installmentChargeDates(p.createdAt);
+        const dates = planChargeDates(p, p.season?.installmentDays ?? INSTALLMENT_INTERVAL_DAYS);
         for (let i = 0; i < (p.installmentsPaid ?? 0); i++) out.push({ day: day(dates[i] ?? p.createdAt), bucket: "booked", cents: per });
       } else if (p.status === "PAID") {
         out.push({ day: day(p.paidAt ?? p.createdAt), bucket: "booked", cents: p.amountCents });
@@ -158,7 +158,7 @@ async function revenueContributions(): Promise<Contribution[]> {
       if (sched) {
         for (let k = 0; k < remaining; k++) dueDates.push(addBillingIntervals(sched.next, k, sched.interval, sched.intervalCount));
       } else {
-        const est = installmentChargeDates(p.createdAt);
+        const est = planChargeDates(p, p.season?.installmentDays ?? INSTALLMENT_INTERVAL_DAYS);
         for (let i = paid; i < total; i++) dueDates.push(est[i] ?? p.createdAt);
       }
       for (const dd of dueDates) {

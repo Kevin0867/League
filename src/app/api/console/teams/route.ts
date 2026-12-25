@@ -884,7 +884,7 @@ export async function POST(req: Request) {
           prisma.payment.findUnique({ where: { id: res.paymentId } }),
         ]);
         if (!payer || !payment) continue;
-        const email = paymentRequestEmail({
+        const email = await paymentRequestEmail({
           name: payer.firstName,
           amountCents: payment.amountCents,
           description: payment.description ?? `${seasonName} season fee — ${m.person.firstName} ${m.person.lastName}`,

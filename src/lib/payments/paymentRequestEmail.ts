@@ -2,21 +2,24 @@ import "server-only";
 import { appUrl } from "@/lib/stripe";
 import { formatCents } from "@/lib/money";
 import { brandedEmailHtml, emailButton } from "@/lib/email/branded";
-import { INSTALLMENT_COUNT, splitInstallments, SUPPORT_ADDRESS } from "@/lib/payments/receipt";
+import { prisma } from "@/lib/db";
+import { INSTALLMENT_COUNT, INSTALLMENT_INTERVAL_DAYS, laterChargesText, splitInstallments, SUPPORT_ADDRESS } from "@/lib/payments/receipt";
 
 // Branded fee-request email with two CTAs — pay in full, or 3 equal payments —
 // each deep-linking to the PUBLIC /pay page with the plan preselected — payable
 // with no login, so parents without an account can pay straight from the email.
 
-export function paymentRequestEmail(opts: {
+export async function paymentRequestEmail(opts: {
   name: string;
   amountCents: number;
   description: string;
   paymentId: string;
-}): { subject: string; text: string; html: string; sms: string } {
+}): Promise<{ subject: string; text: string; html: string; sms: string }> {
+  const pay = await prisma.payment.findUnique({ where: { id: opts.paymentId }, select: { season: { select: { installmentDays: true } } } });
+  const later = laterChargesText(pay?.season?.installmentDays ?? INSTALLMENT_INTERVAL_DAYS);
   const base = appUrl();
   const full = formatCents(opts.amountCents);
-  const per = formatCents(splitInstallments(opts.amountCents)[1]); // even monthly amount
+  const per = formatCents(splitInstallments(opts.amountCents)[1]); // each equal payment
   const payFull = `${base}/pay/${opts.paymentId}?plan=full`;
   const payInstall = `${base}/pay/${opts.paymentId}?plan=installments`;
 
@@ -40,10 +43,10 @@ export function paymentRequestEmail(opts: {
     `<p style="margin:0 0 14px;font-size:14px;color:#475569">Each player picks their <strong>team apparel</strong> first, then pays in one secure checkout.</p>` +
     emailButton(payFull, `Choose apparel &amp; pay`, { primary: true }) +
     emailButton(payInstall, `Prefer 3 payments?`, {
-      sub: `Season fee as ${per}/mo × 3`,
+      sub: `${per} today, then ${per} ${later}`,
     }) +
     `<p style="margin:14px 0 0;font-size:12px;color:#94a3b8">This is your season fee — you're on the team for the season. ` +
-    `The 3-payment plan charges the first payment today and the next two automatically 30 and 60 days later. ` +
+    `The 3-payment plan charges the first payment today and the next two automatically ${later}. ` +
     `Secure checkout is hosted by Stripe — we never see your card details.</p>`;
 
   const text = [
@@ -53,7 +56,7 @@ export function paymentRequestEmail(opts: {
     `You'll pick your team T-shirt or tank top (style & size) at checkout, and see the full total before you pay.`,
     ``,
     `Choose apparel & pay in full: ${payFull}`,
-    `Prefer 3 payments? Season fee as ${per}/mo × 3: ${payInstall}`,
+    `Prefer 3 payments? ${per} today, then ${per} ${later}: ${payInstall}`,
     ``,
     `This is your season fee — you're on the team for the season.`,
     `Any issues, contact us at ${SUPPORT_ADDRESS}.`,
