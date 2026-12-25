@@ -8,6 +8,7 @@ import { can } from "@/lib/rbac";
 import { audit } from "@/lib/audit";
 import { appUrl } from "@/lib/stripe";
 import { dispatchMessage } from "@/lib/messaging";
+import { notifyLeagueOffice } from "@/lib/domain/leagueOffice";
 import { roundRobin, leagueWeekDates, LEAGUE_WEEKS } from "@/lib/domain/fixtures";
 import { groupTeamsIntoBrackets } from "@/lib/domain/bracketGroups";
 import { deriveDivisionCode } from "@/lib/domain/teamName";
@@ -581,27 +582,10 @@ export async function POST(req: Request) {
         return back("?err=norisk"); // nothing to escalate
       }
 
-      // Alert coach + Director + COO. Coaches receive via the team message; staff via
-      // their roles. We message all admins here for simplicity.
-      const admins = await prisma.user.findMany({
-        where: { role: { in: ["ADMIN", "DIRECTOR", "COO"] }, personId: { not: null } },
-        select: { personId: true },
+      await notifyLeagueOffice({
+        subject: "48-hour availability alert", seasonId: fixture.seasonId, fixtureId, senderId: actor.userId, text: true,
+        body: `48-hour alert: ${atRisk.join("; ")} short of the minimum confirmed players for the fixture on ${formatDate(fixture.scheduledAt)}. Courts may need to be released.`,
       });
-      const body = `48-hour alert: ${atRisk.join("; ")} short of the minimum confirmed players for the fixture on ${formatDate(fixture.scheduledAt)}. Courts may need to be released.`;
-
-      for (const a of admins) {
-        if (!a.personId) continue;
-        await dispatchMessage({
-          senderId: actor.userId,
-          seasonId: fixture.seasonId,
-          audienceType: "SINGLE_PERSON",
-          audienceRef: a.personId,
-          channels: ["IN_APP", "EMAIL", "SMS"],
-          triggerType: "AVAILABILITY_ESCALATION",
-          subject: "48-hour availability alert",
-          body,
-        });
-      }
       // Also notify each at-risk team's contact/coach.
       for (const teamId of [fixture.homeTeamId, fixture.awayTeamId].filter(Boolean) as string[]) {
         await dispatchMessage({
@@ -847,10 +831,7 @@ export async function POST(req: Request) {
               body: `${label} couldn't be finished. The completed games are saved, and PURE will arrange a day to play the rest. If that isn't possible, only the completed games will count. If a saved score is wrong, contact the office.`,
             });
           }
-          const admins = await prisma.user.findMany({ where: { role: { in: ["ADMIN", "DIRECTOR", "COO"] }, personId: { not: null } }, select: { personId: true } });
-          for (const a of admins) {
-            if (a.personId) await dispatchMessage({ senderId: noticeSender, seasonId: fixture.seasonId, audienceType: "SINGLE_PERSON", audienceRef: a.personId, channels: ["IN_APP", "EMAIL"], triggerType: "MATCH_NOTICE", subject: "Unfinished match to reschedule", body: `${label} couldn't be finished. Set a new day for the remaining games, or count only the completed ones: ${appUrl()}/console/league/${fixtureId}` });
-          }
+          await notifyLeagueOffice({ subject: "Unfinished match to reschedule", seasonId: fixture.seasonId, fixtureId, senderId: noticeSender, body: `${label} couldn't be finished. Set a new day for the remaining games, or count only the completed ones.` });
         }
         await audit({ actorId: actor.userId, entityType: "Fixture", entityId: fixtureId, action: "SCORE_UNFINISHED", summary: "Match stopped early; completed games saved" });
         revalidatePath(`/console/league/${fixtureId}`);
@@ -936,10 +917,7 @@ export async function POST(req: Request) {
           body: `The submitted scores for the match on ${formatDate(fixture.scheduledAt)} were disputed${note ? `: “${note}”` : ""}. An admin will confirm the official result.`,
         });
       }
-      const admins = await prisma.user.findMany({ where: { role: { in: ["ADMIN", "DIRECTOR", "COO"] }, personId: { not: null } }, select: { personId: true } });
-      for (const a of admins) {
-        if (a.personId) await dispatchMessage({ senderId: noticeSender, seasonId: fixture.seasonId, audienceType: "SINGLE_PERSON", audienceRef: a.personId, channels: ["IN_APP"], triggerType: "MATCH_NOTICE", subject: "Score dispute to resolve", body: `A score dispute needs an official result for the match on ${formatDate(fixture.scheduledAt)}.` });
-      }
+      await notifyLeagueOffice({ subject: "Score dispute to resolve", seasonId: fixture.seasonId, fixtureId, senderId: noticeSender, body: `The scores for ${fixture.homeTeam?.name ?? "Home"} vs ${fixture.awayTeam?.name ?? "Away"} on ${formatDate(fixture.scheduledAt)} were disputed${note ? `: “${note}”` : ""}. The match needs an official result.` });
       await audit({ actorId: actor.userId, entityType: "Fixture", entityId: fixtureId, action: "SCORE_DISPUTED", summary: `Proposed scores disputed${note ? `: ${note}` : ""}` });
       revalidatePath(`/console/league/${fixtureId}`);
       revalidatePath("/console/league");
@@ -1079,7 +1057,7 @@ export async function POST(req: Request) {
         await prisma.team.update({ where: { id: forfeitingTeamId }, data: { champEligible: false } });
       }
 
-      // Notify both teams + contacts + Director + COO (§13).
+      // Notify both teams + contacts + the league office (§13).
       for (const teamId of [fixture.homeTeamId, fixture.awayTeamId].filter(Boolean) as string[]) {
         await dispatchMessage({
           senderId: actor.userId, seasonId: fixture.seasonId,
@@ -1089,10 +1067,7 @@ export async function POST(req: Request) {
           body: `The fixture on ${formatDate(fixture.scheduledAt)} was recorded as a forfeit (${fixture.matchType === ROTATION_TYPE ? "6–0" : "3–0"}). ${team.forfeitCount >= 2 ? `${team.name} has now forfeited ${team.forfeitCount} matches, which ends its Championship eligibility unless PURE makes an exception.` : ""}`,
         });
       }
-      const admins = await prisma.user.findMany({ where: { role: { in: ["ADMIN", "DIRECTOR", "COO"] }, personId: { not: null } }, select: { personId: true } });
-      for (const a of admins) {
-        if (a.personId) await dispatchMessage({ senderId: actor.userId, seasonId: fixture.seasonId, audienceType: "SINGLE_PERSON", audienceRef: a.personId, channels: ["IN_APP", "EMAIL"], triggerType: "FORFEIT_RECORDED", subject: "Forfeit recorded", body: `${team.forfeitCount === 1 ? "First" : "Second"} forfeit recorded for a team in the fixture on ${formatDate(fixture.scheduledAt)}.` });
-      }
+      await notifyLeagueOffice({ subject: "Forfeit recorded", seasonId: fixture.seasonId, fixtureId, senderId: actor.userId, body: `${team.name} forfeited ${fixture.homeTeam?.name ?? "Home"} vs ${fixture.awayTeam?.name ?? "Away"} on ${formatDate(fixture.scheduledAt)}. That's ${team.forfeitCount} this season${team.forfeitCount >= 2 ? ", so the team is out of the championships unless you approve an exception" : ""}.` });
 
       await audit({ actorId: actor.userId, entityType: "Fixture", entityId: fixtureId, action: "FORFEIT", summary: `Forfeit by team ${forfeitingTeamId}; forfeitCount now ${team.forfeitCount}` });
       revalidatePath(`/console/league/${fixtureId}`);
