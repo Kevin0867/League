@@ -460,13 +460,19 @@ export async function POST(req: Request) {
       const seasonId = String(formData.get("seasonId") ?? "");
       if (!seasonId) return back("?err=noseason");
       const r = await rebalanceSquads(seasonId);
-      await audit({ actorId: actor.userId, entityType: "Season", entityId: seasonId, action: "acp.squad.rebalance", summary: `Evened out A and B for ${r.balanced} Academy team(s)` });
+      await audit({ actorId: actor.userId, entityType: "Season", entityId: seasonId, action: "acp.squad.rebalance", summary: `Set Team A to the top four by DUPR for ${r.balanced} Academy team(s)` });
       revalidatePath("/console/league");
-      return back(`?ok=rebalanceSquads&msg=${encodeURIComponent(`${r.balanced} Academy team${r.balanced === 1 ? "" : "s"} evened out.${r.locked.length ? ` Left alone because a line-up is already in: ${r.locked.join(", ")}.` : ""}`)}`);
+      const msg = [
+        `Done for ${r.balanced} Academy team${r.balanced === 1 ? "" : "s"}.`,
+        r.unrated.length ? `Check these by hand, because a player there has no DUPR rating and ranks last: ${r.unrated.join(", ")}.` : "",
+        r.locked.length ? `Left alone because a line-up is already in: ${r.locked.join(", ")}.` : "",
+      ].filter(Boolean).join(" ");
+      return back(`?ok=rebalanceSquads&msg=${encodeURIComponent(msg)}`);
     }
 
-    // Move one player between an Academy team's A and B squads. Silent: the family
-    // is already on the Academy team, so there is nothing to bill or announce.
+    // Move one player between an Academy team's A and B squads (a coach's call can
+    // override the ratings). Silent: the family is already on the Academy team, so
+    // there is nothing to bill or announce.
     case "moveSquadPlayer": {
       const personId = String(formData.get("personId") ?? "");
       const from = await prisma.team.findUnique({ where: { id: String(formData.get("fromTeamId") ?? "") }, select: { id: true, name: true, parentTeamId: true, seasonId: true } });

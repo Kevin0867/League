@@ -43,7 +43,7 @@ const OK: Record<string, string> = {
   setScoringFormat: "Scoring format updated.",
   generateRotation: "Home-and-away matches created.",
   syncSquads: "ACP teams are up to date.",
-  rebalanceSquads: "A and B teams evened out.",
+  rebalanceSquads: "Top four players set as Team A.",
   moveSquadPlayer: "Player moved.",
 };
 
@@ -265,7 +265,7 @@ export default async function LeaguePage({
               <p className="mt-0.5 text-sm text-slate-600">
                 Gives each Academy team two 4-player teams, A and B, with the same coach, venue and division. Do this before anyone signs up: you can
                 book the matches now, and players are added to A and B as they join (within 15 minutes, or when you press Update).
-                Once rosters are in, even them out by DUPR, or open a team below to move one player.
+                After coaches have seen everyone play, put each Academy team&apos;s top four by DUPR on Team A. Then open a team below to move anyone the coach would place differently.
               </p>
             </div>
             <form method="POST" action="/api/console/league">
@@ -278,8 +278,8 @@ export default async function LeaguePage({
               <ConfirmSubmit
                 action="/api/console/league"
                 fields={{ ticket, op: "rebalanceSquads", seasonId: season.id }}
-                label="Even out A and B by DUPR"
-                confirm="Deal every Academy team's players into level A and B teams again? Players you moved by hand may change team. Teams with a line-up already in are left alone."
+                label="Put top four on Team A"
+                confirm="Put every Academy team's top four players by DUPR on Team A and the rest on Team B? This undoes any moves you made by hand. Teams with a line-up already in are left alone."
                 className="btn-secondary text-sm"
               />
             )}

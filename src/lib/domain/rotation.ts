@@ -73,14 +73,13 @@ export function squadsForCapacity(capacity: number | null | undefined): 1 | 2 {
   return (capacity && capacity > 0 ? capacity : ACADEMY_TEAM_SIZE) >= SQUAD_SIZE * 2 ? 2 : 1;
 }
 
-/// Deal a roster into `count` level squads by rating: with two, players ranked
-/// 1,4,5,8 / 2,3,6,7. Works for any roster size, including none.
+/// Split a roster into `count` squads by rating: with two, the top four are Team A
+/// and everyone else is Team B. Ties keep their order; a player with no rating
+/// ranks last. Works for any roster size, including none.
 export function splitSquads<T extends { rating: number | null }>(players: T[], count: number): T[][] {
   const ranked = [...players].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
   if (count < 2) return [ranked];
-  const squads: T[][] = [[], []];
-  ranked.forEach((p, i) => squads[[0, 1, 1, 0][i % 4]].push(p));
-  return squads;
+  return [ranked.slice(0, SQUAD_SIZE), ranked.slice(SQUAD_SIZE)];
 }
 
 /// How many completed matches each player has appeared in for a team.

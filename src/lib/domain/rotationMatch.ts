@@ -185,11 +185,12 @@ export async function syncAllSquads(): Promise<void> {
 }
 
 /**
- * Deal every Academy team's players into level A and B squads again. Players join
- * in sign-up order, so this evens the squads out by rating once rosters are in.
- * Skips a team as soon as either squad has a line-up in.
+ * Put every Academy team's top four players, by rating, on squad A and the rest on
+ * squad B. Players join in sign-up order, so this is run once rosters are in and
+ * coaches have seen them play. Skips a team as soon as either squad has a line-up
+ * in. `unrated` names teams with a player who has no rating to rank by.
  */
-export async function rebalanceSquads(acpSeasonId: string): Promise<{ balanced: number; locked: string[] }> {
+export async function rebalanceSquads(acpSeasonId: string): Promise<{ balanced: number; locked: string[]; unrated: string[] }> {
   const squads = await prisma.team.findMany({
     where: { seasonId: acpSeasonId, origin: "ACP_SQUAD", leagueEntries: { some: { seasonId: acpSeasonId } } },
     include: { members: { include: { person: { select: { duprRating: true } } } } },
@@ -200,11 +201,12 @@ export async function rebalanceSquads(acpSeasonId: string): Promise<{ balanced: 
     select: { homeTeamId: true, awayTeamId: true, lines: { select: { homePlayer1Id: true, awayPlayer1Id: true } } },
   });
   const started = new Set(used.flatMap((f) => [f.lines.some((l) => l.homePlayer1Id) ? f.homeTeamId : null, f.lines.some((l) => l.awayPlayer1Id) ? f.awayTeamId : null]));
-  const res = { balanced: 0, locked: [] as string[] };
+  const res = { balanced: 0, locked: [] as string[], unrated: [] as string[] };
   for (const parentId of new Set(squads.map((s) => s.parentTeamId))) {
     const pair = squads.filter((s) => s.parentTeamId === parentId);
     if (!parentId || pair.length !== 2) continue;
     if (pair.some((s) => started.has(s.id))) { res.locked.push(...pair.map((s) => s.name)); continue; }
+    if (pair.some((s) => s.members.some((m) => m.person.duprRating == null))) res.unrated.push(pair[0].name.replace(/ A$/, ""));
     const split = splitSquads(pair.flatMap((s) => s.members.map((m) => ({ id: m.id, teamId: s.id, rating: m.person.duprRating }))), 2);
     await prisma.$transaction(split.flatMap((list, i) => list.filter((m) => m.teamId !== pair[i].id).map((m) => prisma.teamMember.update({ where: { id: m.id }, data: { teamId: pair[i].id } }))));
     res.balanced++;
