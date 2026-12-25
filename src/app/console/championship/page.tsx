@@ -182,7 +182,7 @@ export default async function ChampionshipPage({
                         action="/api/console/championship"
                         fields={{ ticket, op: "restoreTeam", teamId: t.id }}
                         label="Allow back in"
-                        confirm={`Let ${t.name} play in the championships? The Academy Director and the COO both need to agree to this exception.`}
+                        confirm={`Let ${t.name} play in the championships? As an Admin you can approve this exception. It's logged under your name.`}
                         className="btn-secondary text-xs"
                       />
                     </li>

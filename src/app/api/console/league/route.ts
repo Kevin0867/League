@@ -126,7 +126,7 @@ export async function POST(req: Request) {
       formData.set("enteredBy", myTeams.includes(chosen) ? chosen : myTeams[0]); // always as their own team
     } else if (op === "setRotationLineup") {
       if (!myTeams.includes(String(formData.get("teamId") ?? ""))) return back("?err=notyours");
-      if (["COMPLETED", "FORFEITED"].includes(fx.status) || fx.scoreStatus === "PROPOSED") return back("?err=lineuplocked");
+      if (["COMPLETED", "FORFEITED"].includes(fx.status) || ["PROPOSED", "UNFINISHED"].includes(fx.scoreStatus)) return back("?err=lineuplocked");
     } else {
       // accept/dispute only the opponent's pending proposal
       if (!fx.scoreProposedById || !myTeams.some((id) => id !== fx.scoreProposedById)) return back("?err=notyours");
@@ -762,18 +762,26 @@ export async function POST(req: Request) {
       const enteredBy = String(formData.get("enteredBy") ?? "OFFICIAL").trim();
       const proposal = enteredBy !== "OFFICIAL" && (enteredBy === fixture.homeTeamId || enteredBy === fixture.awayTeamId);
 
-      // A rotation match is six finished games to 11, win by 2 — all or nothing,
-      // because standings compare total games. Checked before anything is saved.
+      // A rotation match is six finished games to 11, win by 2, unless it was marked
+      // as stopped early: then only the completed games are entered. Checked before
+      // anything is saved.
+      let partial = false;
       if (fixture.matchType === ROTATION_TYPE) {
         // Unanswered scores become final by themselves, so a team can't enter any
         // before the day the match is played.
         if (proposal && fixture.scheduledAt.toISOString().slice(0, 10) > phoenixTodayInput()) return back("?err=tooearly");
+        const stopped = formData.get("unfinished") === "1";
+        let finished = 0;
         for (const slot of ROTATION_SLOTS) {
           const raw = [formData.get(`l${slot.line}_g1_h`), formData.get(`l${slot.line}_g1_a`)].map((v) => String(v ?? "").trim());
+          if (stopped && raw.every((v) => v === "")) continue;
+          finished++;
           if (raw.some((v) => v === "")) return back("?err=sixgames");
           const why = gameScoreError(Number(raw[0]), Number(raw[1]), fixture.pointsTo);
           if (why) return back(`?err=badscore&msg=${encodeURIComponent(`${rotationLabel(slot)} (${raw[0]}–${raw[1]}): ${why}.`)}`);
         }
+        if (!finished) return back("?err=nogames");
+        partial = finished < ROTATION_SLOTS.length;
         await ensureRotationLines(fixtureId);
         if (proposal) {
           const side = enteredBy === fixture.homeTeamId ? "HOME" : "AWAY";
@@ -822,6 +830,34 @@ export async function POST(req: Request) {
         }
       }
 
+      // Stopped early: keep the completed games, but nothing counts yet. The office
+      // sets a day to finish, or enters the completed games as the official result.
+      if (proposal && partial) {
+        const already = fixture.scoreStatus === "UNFINISHED";
+        await prisma.fixture.update({
+          where: { id: fixtureId },
+          data: { status: "SCHEDULED", scoreStatus: "UNFINISHED", scoreProposedById: null, scoreProposedAt: null, scoreAcceptedAt: null, scoreNote: null },
+        });
+        if (!already) {
+          const label = `${fixture.homeTeam?.name ?? "Home"} vs ${fixture.awayTeam?.name ?? "Away"} on ${formatDate(fixture.scheduledAt)}`;
+          for (const teamId of [fixture.homeTeamId, fixture.awayTeamId].filter((x): x is string => !!x)) {
+            await dispatchMessage({
+              senderId: noticeSender, seasonId: fixture.seasonId, audienceType: "TEAM", audienceRef: teamId,
+              channels: ["IN_APP", "EMAIL"], triggerType: "MATCH_NOTICE", subject: "Your match wasn't finished",
+              body: `${label} couldn't be finished. The completed games are saved, and PURE will arrange a day to play the rest. If that isn't possible, only the completed games will count. If a saved score is wrong, contact the office.`,
+            });
+          }
+          const admins = await prisma.user.findMany({ where: { role: { in: ["ADMIN", "DIRECTOR", "COO"] }, personId: { not: null } }, select: { personId: true } });
+          for (const a of admins) {
+            if (a.personId) await dispatchMessage({ senderId: noticeSender, seasonId: fixture.seasonId, audienceType: "SINGLE_PERSON", audienceRef: a.personId, channels: ["IN_APP", "EMAIL"], triggerType: "MATCH_NOTICE", subject: "Unfinished match to reschedule", body: `${label} couldn't be finished. Set a new day for the remaining games, or count only the completed ones: ${appUrl()}/console/league/${fixtureId}` });
+          }
+        }
+        await audit({ actorId: actor.userId, entityType: "Fixture", entityId: fixtureId, action: "SCORE_UNFINISHED", summary: "Match stopped early; completed games saved" });
+        revalidatePath(`/console/league/${fixtureId}`);
+        revalidatePath("/console/league");
+        return back("?ok=unfinished");
+      }
+
       if (proposal) {
         const proposingName = enteredBy === fixture.homeTeamId ? fixture.homeTeam?.name : fixture.awayTeam?.name;
         const opponentId = enteredBy === fixture.homeTeamId ? fixture.awayTeamId : fixture.homeTeamId;
@@ -858,7 +894,7 @@ export async function POST(req: Request) {
         update: { status: "PENDING", lastError: null },
       });
 
-      await audit({ actorId: actor.userId, entityType: "Fixture", entityId: fixtureId, action: "SCORE", summary: "Scores entered (official); match completed" });
+      await audit({ actorId: actor.userId, entityType: "Fixture", entityId: fixtureId, action: "SCORE", summary: partial ? "Official result from the completed games only; match can't be finished" : "Scores entered (official); match completed" });
       revalidatePath(`/console/league/${fixtureId}`);
       revalidatePath("/standings");
       revalidatePath("/console/league");

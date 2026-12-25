@@ -104,7 +104,7 @@ function SpringTerms() {
       </Item>
       <Item>
         <strong>Two forfeited ACP matches</strong> ends a team&apos;s Championship eligibility with no refund.
-        Reinstatement requires an exception from the Academy Director and the COO.
+        Reinstatement requires an exception approved by PURE.
       </Item>
       <Item>
         If PURE cancels a season or a team mid-season, we refund the unused part of the season fee.

@@ -28,6 +28,7 @@ const OK: Record<string, string> = {
   removeLine: "Line removed.",
   setLinePairs: "Line pairs saved.",
   recordForfeit: "Forfeit recorded.",
+  unfinished: "Completed games saved. Set a new day to finish, or count only the completed games.",
   undoForfeit: "Forfeit removed. The match is open again, or its agreed scores stand.",
   submitToDupr: "DUPR accounts checked.",
   markDuprEntered: "Marked as entered in DUPR.",
@@ -50,7 +51,8 @@ const ERRORS: Record<string, string> = {
   alreadyforfeit: "This match is already recorded as a forfeit.",
   notforfeit: "This match isn't recorded as a forfeit.",
   forfeited: "Forfeited fixtures are never submitted to DUPR.",
-  sixgames: "Enter all six games.",
+  sixgames: "Enter all six games. If the match can't be finished, tick the box for that and leave the unplayed games blank.",
+  nogames: "Enter at least one completed game. If none were finished, set a new day for the match instead.",
   badscore: "Check the scores.",
   coachplayer: "Coaches can't play in ACP matches. Choose another player.",
   lineupfirst: "That team needs its line-up in before it can submit scores.",
@@ -198,6 +200,14 @@ export default async function FixtureDetail({
 
       {/* Score-acceptance status — teams propose, the opponent accepts/disputes,
           an admin can always enter the official result below. */}
+      {!forfeited && fixture.scoreStatus === "UNFINISHED" && (
+        <div className="card border-l-4 border-amber-400 bg-amber-50/40">
+          <h2 className="font-semibold text-amber-900">Match not finished</h2>
+          <p className="mt-0.5 text-sm text-slate-600">
+            The completed games are saved below but don&apos;t count yet. Set a new day on the <Link href="/console/league" className="font-medium text-brand-700 underline">League page</Link>, and the captains can add the rest. If the teams can&apos;t finish, tick &ldquo;This match can&apos;t be finished&rdquo; under Scores and save as Official: only the completed games will count.
+          </p>
+        </div>
+      )}
       {!forfeited && (proposed || disputed || accepted) && (
         <div className={`card border-l-4 ${proposed ? "border-amber-400 bg-amber-50/40" : disputed ? "border-rose-400 bg-rose-50/40" : "border-emerald-400 bg-emerald-50/40"}`}>
           {proposed && (
@@ -324,7 +334,7 @@ export default async function FixtureDetail({
           <input type="hidden" name="fixtureId" value={fixture.id} />
           <h2 className="mb-1 font-semibold text-slate-900">{rotation ? "Scores" : "Line-by-line scores"}</h2>
           {rotation ? (
-            <p className="mb-3 text-sm text-slate-500">Six games to 11, win by 2. All six are needed — most games wins the match, and 3–3 is a tie.</p>
+            <p className="mb-3 text-sm text-slate-500">Six games to 11, win by 2. Most games wins the match, and level is a tie.</p>
           ) : <p className="mb-3 text-sm text-slate-500">
             <span className="font-medium text-slate-700">{homeName}</span> <span className="text-slate-400">(home)</span> vs{" "}
             <span className="font-medium text-slate-700">{awayName}</span>. Format: <span className="font-medium text-slate-700">{describeScoring(fmt)}</span> — the home team&apos;s
@@ -345,6 +355,7 @@ export default async function FixtureDetail({
             <RotationScoreFields
               homeName={homeName}
               awayName={awayName}
+              unfinishedLabel="This match can't be finished. Leave the unplayed games blank: only the completed ones count."
               initial={scoreLines.map((l) => ({ line: l.lineNumber, home: l.games[0]?.homeScore ?? null, away: l.games[0]?.awayScore ?? null, homePair: l.homePair, awayPair: l.awayPair }))}
             />
           ) : <div className="space-y-3">

@@ -1586,7 +1586,8 @@ model Fixture {
   gamesToWin  Int      @default(2)
 
   /// Score-acceptance workflow. NONE → a team PROPOSED scores → the opposing team
-  /// ACCEPTED (final) or DISPUTED (back to open). An admin can enter/override at
+  /// ACCEPTED (final) or DISPUTED (back to open). UNFINISHED = stopped early, with
+  /// the completed games saved until it is finished or settled by the office. An admin can enter/override at
   /// any time, which lands ACCEPTED directly. scoreProposedById is the team that
   /// entered the pending scores; scoreNote carries a dispute reason.
   scoreStatus       String    @default("NONE")
