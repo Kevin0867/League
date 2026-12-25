@@ -8,6 +8,7 @@ import { dispatchMessage } from "@/lib/messaging";
 import { sendEmail, sendSms } from "@/lib/notify";
 import { paymentRequestEmail } from "@/lib/payments/paymentRequestEmail";
 import { customPaymentEmailContent } from "@/lib/payments/customPaymentEmail";
+import { chargeTotalForPayment } from "@/lib/payments/match";
 import { personContacts, filterToContacts } from "@/lib/domain/contacts";
 import { waiverRequestEmail } from "@/lib/email/waiverRequestEmail";
 import { signWaiverToken } from "@/lib/domain/waiverRenewal";
@@ -1288,6 +1289,9 @@ export async function POST(req: Request) {
       if (!pay) return back("?err=norefund");
 
       const original = { id: pay.id, partyId: pay.partyId, seasonId: pay.seasonId, amountCents: pay.amountCents, status: pay.status, description: pay.description };
+      // What the family paid: the fee plus any shirt and its tax. Stripe refunds the
+      // whole charge by itself; a check or cash refund has to be written that way.
+      const paidCents = await chargeTotalForPayment(pay.id, pay.amountCents);
       if (isStripeConfigured()) {
         const r = await refundOriginalViaStripe(original, { stripePaymentIntentId: pay.stripePaymentIntentId, stripeCheckoutId: pay.stripeCheckoutId });
         if (!r.ok && r.reason === "noref") {
@@ -1297,7 +1301,7 @@ export async function POST(req: Request) {
             await prisma.payment.update({ where: { id: pay.id }, data: { status: "REFUNDED" } });
             await prisma.payment.create({
               data: {
-                direction: "OUT", partyId: pay.partyId ?? personId, amountCents: pay.amountCents, method: pay.method,
+                direction: "OUT", partyId: pay.partyId ?? personId, amountCents: paidCents, method: pay.method,
                 status: "PAID", category: "REFUND", seasonId: reg.seasonId, paidAt: new Date(),
                 description: `Refund (offline — ${pay.method.toLowerCase()}) — ${pay.description ?? "season fee"}`,
               },
@@ -1315,7 +1319,7 @@ export async function POST(req: Request) {
         await prisma.payment.update({ where: { id: pay.id }, data: { status: "REFUNDED" } });
         await prisma.payment.create({
           data: {
-            direction: "OUT", partyId: pay.partyId ?? personId, amountCents: pay.amountCents, method: "STRIPE",
+            direction: "OUT", partyId: pay.partyId ?? personId, amountCents: paidCents, method: "STRIPE",
             status: "PAID", category: "REFUND", seasonId: reg.seasonId, paidAt: new Date(),
             description: `Refund — ${pay.description ?? "season fee"} [simulated]`,
           },
@@ -1344,6 +1348,9 @@ export async function POST(req: Request) {
       });
       if (!pay) return back("?err=norefund");
       const original = { id: pay.id, partyId: pay.partyId, seasonId: pay.seasonId, amountCents: pay.amountCents, status: pay.status, description: pay.description };
+      // What the family paid: the fee plus any shirt and its tax. Stripe refunds the
+      // whole charge by itself; a check or cash refund has to be written that way.
+      const paidCents = await chargeTotalForPayment(pay.id, pay.amountCents);
 
       let refundedCents = 0;
       if (isStripeConfigured()) {
@@ -1376,12 +1383,12 @@ export async function POST(req: Request) {
             // Offline payment — record a real manual refund.
             await prisma.payment.create({
               data: {
-                direction: "OUT", partyId: pay.partyId ?? personId, amountCents: pay.amountCents, method: pay.method,
+                direction: "OUT", partyId: pay.partyId ?? personId, amountCents: paidCents, method: pay.method,
                 status: "PAID", category: "REFUND", seasonId: reg.seasonId, paidAt: new Date(),
                 description: `Refund (offline — ${pay.method.toLowerCase()}) — ${pay.description ?? "season fee"}`,
               },
             });
-            refundedCents = pay.amountCents;
+            refundedCents = paidCents;
           } else if (r.reason === "noref") {
             // Can't locate the Stripe charge — don't fake it.
             return back(`/${reg.id}?err=refundnostripe`);
@@ -1393,12 +1400,12 @@ export async function POST(req: Request) {
         // Dev only (Stripe not configured) — simulate so the ledger balances.
         await prisma.payment.create({
           data: {
-            direction: "OUT", partyId: pay.partyId ?? personId, amountCents: pay.amountCents, method: "STRIPE",
+            direction: "OUT", partyId: pay.partyId ?? personId, amountCents: paidCents, method: "STRIPE",
             status: "PAID", category: "REFUND", seasonId: reg.seasonId, paidAt: new Date(),
             description: `Refund — ${pay.description ?? "season fee"} [simulated]`,
           },
         });
-        refundedCents = pay.amountCents;
+        refundedCents = paidCents;
       }
 
       // The fee is settled as refunded and the plan (if any) is cancelled.

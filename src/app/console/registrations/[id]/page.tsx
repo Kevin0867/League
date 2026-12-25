@@ -156,6 +156,10 @@ export default async function RegistrationDetail({
   const outstanding = !paid && !subscription ? payments.find((x) => ["REQUESTED", "PENDING"].includes(x.status)) : undefined;
   // A season fee that was refunded (e.g. in Stripe) — the player no longer counts
   // as paid, and we say so explicitly instead of showing a bare "not requested".
+  // Siblings on the same invoice: a refund returns the whole charge.
+  const feeCovers = paid ?? subscription;
+  const otherIds = (Array.isArray(feeCovers?.coveredPersonIds) ? (feeCovers.coveredPersonIds as unknown[]) : []).map(String).filter((id) => id !== reg.personId);
+  const alsoCovers = otherIds.length ? (await prisma.person.findMany({ where: { id: { in: otherIds } }, select: { firstName: true } })).map((x) => x.firstName) : [];
   const refunded = !paid && !subscription && !outstanding ? payments.find((x) => x.status === "REFUNDED") : undefined;
 
   // Mid-season proration: what this player SHOULD owe if invoiced today. Surfaced
@@ -693,6 +697,11 @@ export default async function RegistrationDetail({
                   </form>
                 </details>
               ) : null}
+              {alsoCovers.length > 0 && (
+                <p className="w-full rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  This payment also covers {alsoCovers.join(" and ")}. A refund here returns the whole payment, for everyone on it. To refund {p.firstName} only, issue a partial refund in Stripe.
+                </p>
+              )}
               {paid && (
                 <form method="POST" action="/api/console/registrations">
                   {hidden}<input type="hidden" name="op" value="refund" />

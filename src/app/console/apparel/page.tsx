@@ -60,7 +60,7 @@ export default async function ApparelReportPage({
   // "Paid" for fulfillment = a completed payment OR a payment plan whose first
   // installment (which carries the apparel charge) has cleared.
   const apparelPaid = (p: { status: string; installmentPlan?: boolean | null; installmentsPaid?: number | null }) =>
-    p.status === "PAID" || (!!p.installmentPlan && (p.installmentsPaid ?? 0) >= 1);
+    p.status === "PAID" || (p.status !== "REFUNDED" && !!p.installmentPlan && (p.installmentsPaid ?? 0) >= 1);
   const paidAll = items.filter((i) => apparelPaid(i.payment));
   const isTestPiece = (i: { personId: string | null }) => !!i.personId && testOnly.has(i.personId);
   // The real printer order excludes test-team pieces.
