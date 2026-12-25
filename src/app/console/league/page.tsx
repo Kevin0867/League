@@ -15,6 +15,7 @@ import { leagueStandingsByDivision, type LeagueStandingRow } from "@/lib/domain/
 import { groupTeamsIntoBrackets, bracketKeyForTeam, bracketLabel } from "@/lib/domain/bracketGroups";
 import { BracketSelect } from "@/components/BracketSelect";
 import { ConfirmSubmit } from "@/components/ConfirmSubmit";
+import { subsForFixtures } from "@/lib/domain/matchSubs";
 import { MATCH_ERRORS, MATCH_OK, matchError } from "./messages";
 import { CreateLeagueForm } from "./CreateLeagueForm";
 import { isRotation, leagueWeekText, leagueWeeks, seasonWeeks } from "@/lib/domain/seasonCalendar";
@@ -32,6 +33,8 @@ const hhmm = (d: Date) => new Date(d).toISOString().slice(11, 16);
 
 const OK: Record<string, string> = {
   ...MATCH_OK,
+  suspended: "Player suspended from ACP matches and taken out of any upcoming line-ups.",
+  unsuspended: "Suspension lifted.",
   generateFixtures: "Bracketed round-robins generated — each team plays the others in its gender + level bracket.",
   editFixture: "Match updated.",
   setBracket: "Team moved — brackets updated. Regenerate matches to rebuild the round-robins.",
@@ -51,6 +54,7 @@ const OK: Record<string, string> = {
 
 const ERRORS: Record<string, string> = {
   ...MATCH_ERRORS,
+  suspendwho: "Choose a player.",
   auth: "Not authorized to manage the league.",
   noseason: "No active league — create one first.",
   badbracket: "That isn't a valid bracket (use a DUPR band like W3.0 / M3.5, or ELE / MID / HS).",
@@ -164,6 +168,12 @@ export default async function LeaguePage({
   // ACP matches have no coach or staff there, so each team needs a captain.
   const captainOptions = rotation ? await captainChoices(rosterIds) : new Map<string, { id: string; name: string }[]>();
   const noCaptain = rotation ? rosterTeams.filter((t) => t._count.members > 0 && !t.teamContactId).map((t) => t.name) : [];
+  const open = rotation ? fixtures.filter((f) => ["SCHEDULED", "CONFIRMED", "RESCHEDULED"].includes(f.status)).map((f) => f.id) : [];
+  const allSubs = rotation ? await subsForFixtures(open) : [];
+  const subsWaiting = allSubs.filter((s) => s.state === "REVIEW");
+  const suspended = rotation ? await prisma.person.findMany({ where: { leagueSuspendedAt: { not: null } }, select: { id: true, firstName: true, lastName: true, leagueSuspendedAt: true, leagueSuspensionNote: true }, orderBy: { lastName: "asc" } }) : [];
+  const suspendable = rotation ? [...new Map([...rosterTeams.flatMap((t) => t.members.map((m) => [m.personId, `${m.person.firstName} ${m.person.lastName} (${t.name})`] as const)), ...allSubs.map((s) => [s.personId, `${s.name} (substitute)`] as const)]).entries()]
+    .filter(([id]) => !suspended.some((p) => p.id === id)).sort((a, b) => a[1].localeCompare(b[1])) : [];
   // Bracket groups (gender + level) over the league roster — teams only play
   // within their own group, so this drives the generate warnings and the grouped
   // leaderboard below.
@@ -198,6 +208,7 @@ export default async function LeaguePage({
       const statuses = team!.members.map(
         (m) => f.confirmations.find((c) => c.personId === m.personId)?.status ?? "UNCONFIRMED"
       );
+      for (const s of allSubs) if (s.fixtureId === f.id && s.teamId === team!.id && s.state === "CLEARED") statuses.push("PLAYING");
       const tc = teamConfirmation(team!.id, team!.name, team!.members.length, statuses, f.matchType);
       return { ...tc, atRisk: shouldEscalate(f.scheduledAt, now, tc) };
     });
@@ -288,6 +299,15 @@ export default async function LeaguePage({
                 className="btn-secondary text-sm"
               />
             )}
+          </div>
+        )}
+
+        {subsWaiting.length > 0 && (
+          <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            <p className="font-medium">Substitutes waiting for the Commissioner</p>
+            <ul className="mt-1 space-y-0.5">
+              {subsWaiting.map((s) => <li key={s.id}><Link href={`/console/league/${s.fixtureId}`} className="underline">{s.name} for {rosterTeams.find((t) => t.id === s.teamId)?.name ?? "a team"}</Link>: {s.reasons.join(", and ")}</li>)}
+            </ul>
           </div>
         )}
 
@@ -671,6 +691,44 @@ export default async function LeaguePage({
             ))}
           </div>
         </div>
+      )}
+
+      {rotation && (suspendable.length > 0 || suspended.length > 0) && (
+        <details className="card" open={suspended.length > 0}>
+          <summary className="cursor-pointer font-semibold text-slate-900">Suspensions{suspended.length ? ` (${suspended.length})` : ""}</summary>
+          <p className="mt-2 text-sm text-slate-500">A suspended player can&apos;t be in an ACP line-up, for their own team or as a substitute. Practices aren&apos;t affected.</p>
+          {suspended.length > 0 && (
+            <ul className="mt-3 divide-y divide-slate-100 text-sm">
+              {suspended.map((p) => (
+                <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <span><span className="font-medium text-slate-800">{p.firstName} {p.lastName}</span> <span className="text-slate-500">since {formatDate(p.leagueSuspendedAt!)}{p.leagueSuspensionNote ? ` · ${p.leagueSuspensionNote}` : ""}</span></span>
+                  <form method="POST" action="/api/console/league">
+                    <input type="hidden" name="ticket" value={ticket} />
+                    <input type="hidden" name="op" value="setSuspension" />
+                    <input type="hidden" name="seasonId" value={season.id} />
+                    <input type="hidden" name="personId" value={p.id} />
+                    <input type="hidden" name="on" value="0" />
+                    <button className="btn-secondary text-xs">Lift suspension</button>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          )}
+          {suspendable.length > 0 && (
+            <form method="POST" action="/api/console/league" className="mt-3 flex flex-wrap items-center gap-2">
+              <input type="hidden" name="ticket" value={ticket} />
+              <input type="hidden" name="op" value="setSuspension" />
+              <input type="hidden" name="seasonId" value={season.id} />
+              <input type="hidden" name="on" value="1" />
+              <select name="personId" aria-label="Player to suspend" className="input w-auto max-w-full py-1 text-sm" required defaultValue="">
+                <option value="" disabled>Choose a player…</option>
+                {suspendable.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select>
+              <input name="note" aria-label="Reason" placeholder="Reason (office only)" className="input w-64 max-w-full py-1 text-sm" />
+              <button className="btn-secondary text-sm">Suspend from matches</button>
+            </form>
+          )}
+        </details>
       )}
 
       {/* STEP 3 — Leaderboard */}

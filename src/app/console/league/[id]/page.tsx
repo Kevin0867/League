@@ -10,7 +10,10 @@ import { scoringFormatOf, maxGames, describeScoring } from "@/lib/domain/scoring
 import { ScoringFormatFields } from "@/components/ScoringFormatFields";
 import { ROTATION_TYPE, rotationLineup } from "@/lib/domain/rotation";
 import { ConfirmSubmit } from "@/components/ConfirmSubmit";
+import { MatchSubs } from "@/components/MatchSubs";
 import { RotationLineupForm } from "@/components/RotationLineupForm";
+import { subSetup, subsForFixtures } from "@/lib/domain/matchSubs";
+import { MATCH_ERRORS, MATCH_OK } from "../messages";
 import { RotationScoreFields } from "@/components/RotationScoreFields";
 import { LINE_CATEGORIES, LINE_TEMPLATES, lineTitle, isDreamBreaker, doublesAreTied } from "@/lib/domain/lineCategory";
 
@@ -33,6 +36,7 @@ const OK: Record<string, string> = {
   submitToDupr: "DUPR accounts checked.",
   markDuprEntered: "Marked as entered in DUPR.",
   setRotationLineup: "Line-up saved.",
+  reviewSub: "Saved.",
 };
 
 const ERRORS: Record<string, string> = {
@@ -57,7 +61,8 @@ const ERRORS: Record<string, string> = {
   coachplayer: "Coaches can't play in ACP matches. Choose another player.",
   lineupfirst: "That team needs its line-up in before it can submit scores.",
   fourplayers: "Pick a player for each of the four numbers.",
-  notonroster: "Every player must be on that team's roster.",
+  notonroster: "Every player must be on that team's roster or a substitute for this match.",
+  suspended: "A player in that line-up is suspended. Lift the suspension on the League page first.",
   bothlineups: "Both line-ups are needed before DUPR accounts can be checked.",
   duprnotready: "Check the DUPR accounts first.",
   fixedformat: "This season's match format is fixed.",
@@ -129,6 +134,11 @@ export default async function FixtureDetail({
   // Roster name lookup for the categorized-line pairs (stored by id).
   const rosterName = new Map<string, string>();
   for (const t of teams) for (const m of t.members) rosterName.set(m.personId, `${m.person.firstName} ${m.person.lastName}`);
+  // Substitutes aren't on the roster, so add their names, and offer the cleared ones.
+  const subs = rotation ? await subsForFixtures([fixture.id]) : [];
+  const setups = rotation ? await subSetup(teams.map((t) => t.id)) : new Map();
+  for (const s of subs) if (!rosterName.has(s.personId)) rosterName.set(s.personId, `${s.name} (sub)`);
+  const subOptions = (teamId: string | null) => subs.filter((s) => s.teamId === teamId && (s.state === "CLEARED" || fixture.scoreStatus !== "NONE")).map((s) => ({ id: s.personId, label: `${s.name} (sub${s.replacesName ? ` for ${s.replacesName}` : ""})` }));
   const nameOf = (pid: string | null | undefined) => (pid ? rosterName.get(pid) ?? null : null);
   const homeRoster = (fixture.homeTeam?.members ?? []).map((m) => ({ id: m.personId, label: `${m.person.firstName} ${m.person.lastName}` }));
   const awayRoster = (fixture.awayTeam?.members ?? []).map((m) => ({ id: m.personId, label: `${m.person.firstName} ${m.person.lastName}` }));
@@ -160,11 +170,11 @@ export default async function FixtureDetail({
   return (
     <div className="space-y-6">
       {sp.ok && (
-        <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{OK[sp.ok] ?? "Done."}</p>
+        <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{OK[sp.ok] ?? MATCH_OK[sp.ok] ?? "Done."}</p>
       )}
       {sp.err && (
         <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
-          {(sp.err === "lineup" || sp.err === "badscore") && sp.msg ? sp.msg : ERRORS[sp.err] ?? "Something went wrong."}
+          {(sp.err === "lineup" || sp.err === "badscore") && sp.msg ? sp.msg : ERRORS[sp.err] ?? MATCH_ERRORS[sp.err] ?? "Something went wrong."}
         </p>
       )}
       <div>
@@ -267,8 +277,8 @@ export default async function FixtureDetail({
             <p className="mt-0.5 text-sm text-slate-500">These four get credit for this match toward the championships. Add them if the captain hadn&apos;t submitted a line-up.</p>
           </div>
           {homeId === fixture.forfeitedById
-            ? <RotationLineupForm ticket={ticket} fixtureId={fixture.id} teamId={awayId!} teamName={awayName} sideLabel="Away" roster={awayRoster} current={rotationLineup(fixture.lines, "AWAY")} />
-            : <RotationLineupForm ticket={ticket} fixtureId={fixture.id} teamId={homeId!} teamName={homeName} sideLabel="Home" roster={homeRoster} current={rotationLineup(fixture.lines, "HOME")} />}
+            ? <RotationLineupForm ticket={ticket} fixtureId={fixture.id} teamId={awayId!} teamName={awayName} sideLabel="Away" roster={[...awayRoster, ...subOptions(awayId)]} current={rotationLineup(fixture.lines, "AWAY")} />
+            : <RotationLineupForm ticket={ticket} fixtureId={fixture.id} teamId={homeId!} teamName={homeName} sideLabel="Home" roster={[...homeRoster, ...subOptions(homeId)]} current={rotationLineup(fixture.lines, "HOME")} />}
         </div>
       )}
       {rotation && !forfeited && (
@@ -278,8 +288,11 @@ export default async function FixtureDetail({
             <p className="mt-0.5 text-sm text-slate-500">Each side numbers four players. Every player partners each teammate once and meets the same numbers across the net.</p>
           </div>
           <div className="grid gap-4 lg:grid-cols-2">
-            {homeId && <RotationLineupForm ticket={ticket} fixtureId={fixture.id} teamId={homeId} teamName={homeName} sideLabel="Home" roster={homeRoster} current={rotationLineup(fixture.lines, "HOME")} />}
-            {awayId && <RotationLineupForm ticket={ticket} fixtureId={fixture.id} teamId={awayId} teamName={awayName} sideLabel="Away" roster={awayRoster} current={rotationLineup(fixture.lines, "AWAY")} />}
+            {homeId && <RotationLineupForm ticket={ticket} fixtureId={fixture.id} teamId={homeId} teamName={homeName} sideLabel="Home" roster={[...homeRoster, ...subOptions(homeId)]} current={rotationLineup(fixture.lines, "HOME")} />}
+            {awayId && <RotationLineupForm ticket={ticket} fixtureId={fixture.id} teamId={awayId} teamName={awayName} sideLabel="Away" roster={[...awayRoster, ...subOptions(awayId)]} current={rotationLineup(fixture.lines, "AWAY")} />}
+            {([[homeId, homeName, homeRoster], [awayId, awayName, awayRoster]] as const).map(([id, name, roster]) => id && setups.has(id) && (
+              <MatchSubs key={id} office ticket={ticket} fixtureId={fixture.id} teamId={id} teamName={name} subs={subs.filter((s) => s.teamId === id)} setup={setups.get(id)!} roster={roster} locked={played || fixture.scoreStatus !== "NONE"} />
+            ))}
           </div>
         </div>
       )}

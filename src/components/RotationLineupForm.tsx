@@ -28,7 +28,7 @@ export function RotationLineupForm({
         <span className={`badge ${complete ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{complete ? "Line-up in" : "No line-up yet"}</span>
       </div>
       {roster.length < 4 ? (
-        <p className="text-sm text-slate-500">This team has {roster.length} player{roster.length === 1 ? "" : "s"} on its roster and needs 4 to play.</p>
+        <p className="text-sm text-slate-500">This team has {roster.length} player{roster.length === 1 ? "" : "s"} for this match and needs 4 to play. Add a substitute below.</p>
       ) : (
         <>
           <div className="grid gap-2 sm:grid-cols-2">

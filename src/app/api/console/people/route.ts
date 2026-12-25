@@ -197,6 +197,17 @@ export async function POST(req: Request) {
         (id) => tx.availabilityConfirmation.update({ where: { id }, data: { personId: survivorId } }),
         (id) => tx.availabilityConfirmation.delete({ where: { id } }));
 
+      // ACP matches: who played, and who subbed for whom.
+      for (const col of ["homePlayer1Id", "homePlayer2Id", "awayPlayer1Id", "awayPlayer2Id"] as const) {
+        await tx.lineMatchup.updateMany({ where: { [col]: loserId }, data: { [col]: survivorId } });
+      }
+      await tx.matchSub.updateMany({ where: { replacesId: loserId }, data: { replacesId: survivorId } });
+      const ms = await tx.matchSub.findMany({ where: { personId: loserId }, select: { id: true, fixtureId: true, teamId: true } });
+      const msKeys = new Set((await tx.matchSub.findMany({ where: { personId: survivorId }, select: { fixtureId: true, teamId: true } })).map((r) => `${r.fixtureId}#${r.teamId}`));
+      await dedupe(ms.map((r) => ({ id: r.id, key: `${r.fixtureId}#${r.teamId}` })), msKeys,
+        (id) => tx.matchSub.update({ where: { id }, data: { personId: survivorId } }),
+        (id) => tx.matchSub.delete({ where: { id } }));
+
       const mr = await tx.messageRecipient.findMany({ where: { personId: loserId }, select: { id: true, messageId: true } });
       const mrKeys = new Set((await tx.messageRecipient.findMany({ where: { personId: survivorId }, select: { messageId: true } })).map((r) => r.messageId));
       await dedupe(mr.map((r) => ({ id: r.id, key: r.messageId })), mrKeys,
@@ -235,6 +246,8 @@ export async function POST(req: Request) {
           duprRating: survivor.duprRating ?? loser.duprRating,
           waiverSignedAt: survivor.waiverSignedAt ?? loser.waiverSignedAt,
           guardianId: survivor.guardianId ?? loser.guardianId,
+          leagueSuspendedAt: survivor.leagueSuspendedAt ?? loser.leagueSuspendedAt,
+          leagueSuspensionNote: survivor.leagueSuspensionNote ?? loser.leagueSuspensionNote,
           stripeCustomerId: survivor.stripeCustomerId ?? loser.stripeCustomerId,
         },
       });
