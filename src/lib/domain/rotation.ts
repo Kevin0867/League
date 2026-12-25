@@ -82,22 +82,20 @@ export function splitSquads<T extends { rating: number | null }>(players: T[], c
   return [ranked.slice(0, SQUAD_SIZE), ranked.slice(SQUAD_SIZE)];
 }
 
-/// How many matches each player has toward championship eligibility for a team:
-/// the completed ones they appeared in, plus any the other team forfeited when they
-/// were in the line-up, ready to play.
+/// How many matches each player has toward championship eligibility: every completed
+/// one they appeared in, for any team (a substitute's matches count, and so do those
+/// from before a move between Teams A and B), plus any the other team forfeited when
+/// they were in the line-up, ready to play. Pass one season's matches.
 export function matchesPlayedByPlayer(
-  teamId: string,
   fixtures: { status: string; forfeitedById?: string | null; homeTeamId: string | null; awayTeamId: string | null; lines: LinePlayers[] }[],
 ): Map<string, number> {
   const out = new Map<string, number>();
   for (const f of fixtures) {
-    const ready = f.status === "FORFEITED" && !!f.forfeitedById && f.forfeitedById !== teamId;
-    if (f.status !== "COMPLETED" && !ready) continue;
-    const side = f.homeTeamId === teamId ? "HOME" : f.awayTeamId === teamId ? "AWAY" : null;
-    if (!side) continue;
+    if (f.status !== "COMPLETED" && !(f.status === "FORFEITED" && f.forfeitedById)) continue;
     const played = new Set<string>();
     for (const l of f.lines) {
-      for (const id of side === "HOME" ? [l.homePlayer1Id, l.homePlayer2Id] : [l.awayPlayer1Id, l.awayPlayer2Id]) if (id) played.add(id);
+      if (f.status === "COMPLETED" || f.forfeitedById !== f.homeTeamId) for (const id of [l.homePlayer1Id, l.homePlayer2Id]) if (id) played.add(id);
+      if (f.status === "COMPLETED" || f.forfeitedById !== f.awayTeamId) for (const id of [l.awayPlayer1Id, l.awayPlayer2Id]) if (id) played.add(id);
     }
     for (const id of played) out.set(id, (out.get(id) ?? 0) + 1);
   }
