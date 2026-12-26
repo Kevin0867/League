@@ -11,6 +11,7 @@ import { sendTeamLaunch } from "@/lib/domain/teamLaunch";
 import { coachTeamConflicts } from "@/lib/domain/coachSchedule";
 import { addTeamAssistantToSessions, removeTeamAssistantFromSessions, reassignTeamHeadOnSessions, syncTeamPracticeCoachesToHead } from "@/lib/domain/teamCoachSessions";
 import { isBookable } from "@/lib/domain/facilityWindows";
+import { addMinutesHHMM } from "@/lib/domain/courtHold";
 import { DAY_INDEX } from "@/lib/domain/schedule";
 import { teamAssignmentEmail } from "@/lib/domain/assignmentEmail";
 import { teamLaunchEmail } from "@/lib/domain/launchEmail";
@@ -307,7 +308,7 @@ export async function POST(req: Request) {
         const startT = g("startTime");
         if (facId && dow && startT) {
           const blocks = await prisma.courtBlock.findMany({ where: { facilityId: facId } });
-          if (blocks.length && !isBookable(blocks, dow, startT).ok) return back("?err=slot");
+          if (blocks.length && !isBookable(blocks, dow, startT, addMinutesHHMM(startT, 120)).ok) return back("?err=slot");
         }
       }
 
@@ -463,7 +464,7 @@ export async function POST(req: Request) {
         // slot. (Facilities with no windows keep free day/time entry.)
         if (facilityId && day && time) {
           const fb = blocksByFacility.get(facilityId);
-          if (fb && fb.length && !isBookable(fb, day, time).ok) {
+          if (fb && fb.length && !isBookable(fb, day, time, addMinutesHHMM(time, 120)).ok) {
             skipped++;
             continue;
           }

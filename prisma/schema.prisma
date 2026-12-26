@@ -761,6 +761,11 @@ model Facility {
   courtCostWeekendCents Int?
   /// "HH:MM" when the evening court rate begins on weekdays (default 17:00 = 5pm).
   courtEveningStartsAt  String?   @default("17:00")
+  /// A new court rent per court per hour, at any time of day, for practices and
+  /// matches from newRateFrom on. The rates above still price everything before it,
+  /// so a rate change never rewrites a past season's costs. 0 = free.
+  newRateCents     Int?
+  newRateFrom      DateTime?
   paymentTerms     String?
 
   primaryContact   String?
@@ -798,6 +803,10 @@ model Facility {
   acpHeldCourts    Int?
   acpConfirmBy     DateTime?
   championshipHostInterest Boolean @default(false)
+
+  /// Shown on the public Locations page and used for the sign-up form's areas. Off for
+  /// places still being arranged.
+  publicListed     Boolean   @default(true)
 
   /// Retired from selection. Archived facilities keep all history but no longer
   /// appear in scheduling / team-build dropdowns. Used instead of deletion when

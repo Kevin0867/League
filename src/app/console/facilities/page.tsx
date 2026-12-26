@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { StatusBadge } from "@/components/StatusBadge";
 import { formatCents } from "@/lib/money";
 import { mintConsoleTicket } from "@/lib/auth";
-import { formatTime12 } from "@/lib/time";
+import { formatDate, formatTime12 } from "@/lib/time";
 import { TableFilter } from "@/components/TableFilter";
 import { FacilityForm, DeleteFacilityButton } from "./FacilityForm";
 import { requireAdmin } from "@/lib/rbac";
@@ -115,7 +115,8 @@ export default async function FacilitiesPage({
                       {f.market ?? "No market"} · {f.courtCount} court{f.courtCount === 1 ? "" : "s"}
                     </div>
                     <div className="mt-0.5 text-xs text-slate-400">{f.primaryContact ?? "No contact on file"}</div>
-                    {f.isPrivate && (
+                    {!f.publicListed && <div className="mt-1 mr-1 inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">Not on the public site</div>}
+                    {f.isPrivate && f.publicListed && (
                       <div className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-700">
                         Private · shown publicly as “{f.generalArea ?? f.market}”
                       </div>
@@ -128,6 +129,7 @@ export default async function FacilitiesPage({
                 <dl className="grid grid-cols-1 gap-y-3 border-t border-slate-100 pt-4 text-sm sm:grid-cols-2 sm:gap-x-4">
                   <Detail label="Fee basis" value={FEE_LABEL[f.feeBasis] ?? f.feeBasis} />
                   <Detail label="Rate" value={rate} />
+                  {f.newRateCents != null && f.newRateFrom && <Detail label="Court rent" value={`${f.newRateCents ? `${formatCents(f.newRateCents)} per court per hour` : "Free"}, from ${formatDate(f.newRateFrom)}`} />}
                   <Detail
                     label="Private Lessons"
                     value={
@@ -184,7 +186,7 @@ export default async function FacilitiesPage({
                     );
                   })()}
                   {f.notes && (
-                    <p className="mt-2 whitespace-pre-line rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                    <p className="mt-2 whitespace-pre-line break-words rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
                       <span className="font-medium text-slate-500">Notes: </span>{f.notes}
                     </p>
                   )}
@@ -240,6 +242,7 @@ export default async function FacilitiesPage({
                       weekdayRateCents: f.weekdayRateCents, weekendRateCents: f.weekendRateCents,
                       percentageRate: f.percentageRate,
                       courtCostDayCents: f.courtCostDayCents, courtCostEveningCents: f.courtCostEveningCents, courtCostWeekendCents: f.courtCostWeekendCents, courtEveningStartsAt: f.courtEveningStartsAt,
+                      newRateCents: f.newRateCents, newRateFrom: f.newRateFrom ? f.newRateFrom.toISOString().slice(0, 10) : null, publicListed: f.publicListed,
                       primaryContact: f.primaryContact,
                       contactEmail: f.contactEmail, contactPhone: f.contactPhone, isPrivate: f.isPrivate,
                       generalArea: f.generalArea, exactAddress: f.exactAddress, crossStreets: f.crossStreets,

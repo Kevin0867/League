@@ -69,7 +69,7 @@ export async function isCourtTimeFree(
   if (!facility) return { ok: false, reason: "no facility" };
 
   const dow = DOW[new Date(`${day}T12:00:00Z`).getUTCDay()];
-  const book = isBookable(facility.courtBlocks, dow, start);
+  const book = isBookable(facility.courtBlocks, dow, start, end);
   if (!book.ok) return { ok: false, reason: book.reason === "blocked" ? "facility blocked then" : "outside facility hours" };
   if (facility.blackoutDates.some((b) => phoenixDateInput(b.date) === day)) return { ok: false, reason: "facility closed that day" };
 

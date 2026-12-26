@@ -85,7 +85,7 @@ export default async function RegisterPage({
     : null;
 
   const facilities = await prisma.facility.findMany({
-    where: { archived: false },
+    where: { archived: false, publicListed: true },
     orderBy: { name: "asc" },
     select: { id: true, name: true, isPrivate: true, generalArea: true, market: true },
   });

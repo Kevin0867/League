@@ -23,6 +23,9 @@ export type FacilityInitial = {
   courtCostDayCents: number | null;
   courtCostEveningCents: number | null;
   courtCostWeekendCents: number | null;
+  newRateCents: number | null;
+  newRateFrom: string | null;
+  publicListed: boolean;
   courtEveningStartsAt: string | null;
   primaryContact: string | null;
   contactEmail: string | null;
@@ -283,6 +286,17 @@ export function FacilityForm({ ticket, facility }: { ticket: string; facility?: 
                   <input name="courtEveningStartsAt" type="time" className="input" defaultValue={facility?.courtEveningStartsAt ?? "17:00"} />
                 </div>
               </div>
+              <p className="mt-3 text-xs text-slate-500">When the price changes, put the new one here instead of changing the rates above. Practices and matches before that date keep their old cost.</p>
+              <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label className="label">New rate ($/court/hr, all times)</label>
+                  <input name="newRate" type="number" step="0.01" min="0" className="input" placeholder="12.00" defaultValue={facility?.newRateCents != null ? dollars(facility.newRateCents) : ""} />
+                </div>
+                <div>
+                  <label className="label">Starting on</label>
+                  <input name="newRateFrom" type="date" className="input" defaultValue={facility?.newRateFrom ?? ""} />
+                </div>
+              </div>
             </div>
           </Section>
 
@@ -317,6 +331,13 @@ export function FacilityForm({ ticket, facility }: { ticket: string; facility?: 
                 <span>
                   <span className="font-medium text-slate-800">ACP league play</span>
                   <span className="mt-0.5 block text-xs text-slate-500">Can host Arizona Club Pickleball league matches.</span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2 rounded-lg border border-slate-200 p-3 text-sm transition hover:border-slate-300">
+                <input type="checkbox" name="publicListed" defaultChecked={facility?.publicListed ?? true} className="mt-0.5 h-4 w-4" />
+                <span>
+                  <span className="font-medium text-slate-800">Show on the public Locations page</span>
+                  <span className="mt-0.5 block text-xs text-slate-500">Turn on once the location is confirmed.</span>
                 </span>
               </label>
               <label className="flex items-start gap-2 rounded-lg border border-slate-200 p-3 text-sm transition hover:border-slate-300">
