@@ -559,7 +559,7 @@ export async function POST(req: Request) {
       const blocks = await prisma.courtBlock.findMany({ where: { facilityId } });
       if (blocks.length) {
         const dow = DOW[parsed.getUTCDay()];
-        if (!isBookable(blocks, dow, startTime).ok) return back("?err=addslot");
+        if (!isBookable(blocks, dow, startTime, endTime).ok) return back("?err=addslot");
       }
     }
 

@@ -230,10 +230,17 @@ export type CourtCostLine = {
   weekend: boolean;
   cents: number;        // this session's court cost
 };
-type FacilityRates = { courtCostDayCents: number | null; courtCostEveningCents: number | null; courtCostWeekendCents: number | null; courtEveningStartsAt: string | null };
+type FacilityRates = { courtCostDayCents: number | null; courtCostEveningCents: number | null; courtCostWeekendCents: number | null; courtEveningStartsAt: string | null; newRateCents?: number | null; newRateFrom?: Date | null };
+/** The rates in force on a Phoenix day: a facility's new flat rate from the day it
+ *  starts, its older day, evening and weekend rates before that. */
+function ratesOn<T extends FacilityRates>(f: T, day: string): T {
+  if (f.newRateCents == null || !f.newRateFrom || day < f.newRateFrom.toISOString().slice(0, 10)) return f;
+  return { ...f, courtCostDayCents: f.newRateCents, courtCostEveningCents: f.newRateCents, courtCostWeekendCents: null };
+}
 /** Court cost for one practice session at a facility, applying the day/evening
  *  split and weekend flat rate. 0 if the facility has no rates set. */
-function courtCostOfSession(s: { date: Date; startTime: string; endTime: string; courtCount: number }, f: FacilityRates): number {
+function courtCostOfSession(s: { date: Date; startTime: string; endTime: string; courtCount: number }, rates: FacilityRates): number {
+  const f = ratesOn(rates, phoenixDateInput(s.date));
   if (f.courtCostDayCents == null && f.courtCostEveningCents == null && f.courtCostWeekendCents == null) return 0;
   const courts = Math.max(1, s.courtCount);
   const { dayHours, eveningHours } = dayEveningHours(s.startTime, s.endTime, f.courtEveningStartsAt ?? "17:00");
@@ -275,7 +282,7 @@ export async function courtCostByFacilityBetween(fromDay: string, toDay: string,
     where: { type: "PRACTICE", teams: { some: { team: { isTest: false } } }, ...(basis === "scheduled" ? { status: { not: "CANCELLED" } } : {}) },
     select: {
       date: true, startTime: true, endTime: true, status: true, courtCount: true,
-      facility: { select: { id: true, name: true, courtCostDayCents: true, courtCostEveningCents: true, courtCostWeekendCents: true, courtEveningStartsAt: true } },
+      facility: { select: { id: true, name: true, courtCostDayCents: true, courtCostEveningCents: true, courtCostWeekendCents: true, courtEveningStartsAt: true, newRateCents: true, newRateFrom: true } },
     },
   });
   const now = new Date();
@@ -288,7 +295,7 @@ export async function courtCostByFacilityBetween(fromDay: string, toDay: string,
     if (basis === "delivered" ? !isSessionComplete({ date: s.date, endTime: s.endTime, status: s.status }, now) : s.status === "CANCELLED") continue;
     const day = phoenixDateInput(s.date);
     if (day < fromDay || day > toDay) continue;
-    const f = s.facility;
+    const f = s.facility && ratesOn(s.facility, day);
     if (!f || (f.courtCostDayCents == null && f.courtCostEveningCents == null && f.courtCostWeekendCents == null)) continue;
     const courts = Math.max(1, s.courtCount);
     const { dayHours, eveningHours } = dayEveningHours(s.startTime, s.endTime, f.courtEveningStartsAt ?? "17:00");
@@ -739,7 +746,7 @@ export async function leagueNightsProjection(): Promise<LeagueNight[]> {
         scheduledAt: true, matchType: true,
         homeTeam: { select: { isTest: true } },
         awayTeam: { select: { isTest: true } },
-        facility: { select: { id: true, name: true, courtCostDayCents: true, courtCostEveningCents: true, courtCostWeekendCents: true } },
+        facility: { select: { id: true, name: true, courtCostDayCents: true, courtCostEveningCents: true, courtCostWeekendCents: true, newRateCents: true, newRateFrom: true } },
       },
     }),
   ]);
@@ -758,7 +765,7 @@ export async function leagueNightsProjection(): Promise<LeagueNight[]> {
     const key = `${f.facility.id}::${day}`;
     const cur = byNight.get(key) ?? {
       facilityId: f.facility.id, facilityName: f.facility.name,
-      rates: { courtCostDayCents: f.facility.courtCostDayCents, courtCostEveningCents: f.facility.courtCostEveningCents, courtCostWeekendCents: f.facility.courtCostWeekendCents, courtEveningStartsAt: null },
+      rates: ratesOn({ ...f.facility, courtEveningStartsAt: null }, day),
       day, courts: 0, matchCount: 0, scheduledAt: f.scheduledAt,
     };
     cur.courts += courtsPerMatch(f.matchType); // concurrent → courts add up
@@ -934,7 +941,7 @@ export async function pnlSeasonByMonth(months: string[]): Promise<MonthPnl[]> {
       select: {
         date: true, startTime: true, endTime: true, status: true, courtCount: true,
         coaches: { select: { coachId: true, role: true, payable: true } },
-        facility: { select: { courtCostDayCents: true, courtCostEveningCents: true, courtCostWeekendCents: true, courtEveningStartsAt: true } },
+        facility: { select: { courtCostDayCents: true, courtCostEveningCents: true, courtCostWeekendCents: true, courtEveningStartsAt: true, newRateCents: true, newRateFrom: true } },
       },
     }),
     leagueNightsProjection(),

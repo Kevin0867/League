@@ -110,6 +110,8 @@ export async function POST(req: Request) {
     courtCostEveningCents: centsOrNull(formData.get("courtCostEvening")),
     courtCostWeekendCents: centsOrNull(formData.get("courtCostWeekend")),
     courtEveningStartsAt: String(formData.get("courtEveningStartsAt") ?? "").trim() || null,
+    newRateCents: centsOrNull(formData.get("newRate")),
+    newRateFrom: /^\d{4}-\d{2}-\d{2}$/.test(String(formData.get("newRateFrom") ?? "")) ? new Date(`${formData.get("newRateFrom")}T12:00:00Z`) : null,
     primaryContact: String(formData.get("primaryContact") ?? "").trim() || null,
     contactEmail: String(formData.get("contactEmail") ?? "").trim() || null,
     contactPhone: String(formData.get("contactPhone") ?? "").trim() || null,
@@ -122,6 +124,7 @@ export async function POST(req: Request) {
     photos: parsePhotos(formData.get("attachments")),
     alaCarteAllowed: formData.get("alaCarteAllowed") === "on",
     acpLeagueOption: formData.get("acpLeagueOption") === "on",
+    publicListed: formData.get("publicListed") === "on",
   };
 
   // Parallel arrays from the availability rows — keep only complete blocks.
