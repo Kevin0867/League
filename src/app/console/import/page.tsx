@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getSession, signActionTicket } from "@/lib/auth";
 import { ImportForm } from "./ImportForm";
+import { PreregCard } from "./PreregCard";
 
 export const dynamic = "force-dynamic";
 
@@ -42,6 +43,8 @@ export default async function ImportPage({
 
   return (
     <div className="space-y-6">
+      <PreregCard ticket={ticket} sp={sp} />
+
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Import enrollments</h1>
         <p className="text-slate-500">
