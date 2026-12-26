@@ -264,7 +264,7 @@ export default async function TeamDetailPage({
   // Colors used by OTHER teams in this team's gender+level group (divisionCode) —
   // shown as taken in the picker so every team in a division stays a distinct color.
   const usedColors = team.divisionCode
-    ? ((await prisma.team.findMany({ where: { divisionCode: team.divisionCode, id: { not: team.id } }, select: { color: true } }))
+    ? ((await prisma.team.findMany({ where: { divisionCode: team.divisionCode, seasonId: team.seasonId, id: { not: team.id } }, select: { color: true } }))
         .map((t) => t.color)
         .filter(Boolean) as string[])
     : [];

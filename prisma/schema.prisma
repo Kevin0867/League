@@ -385,6 +385,12 @@ model Team {
   /// Nullable by design — outside teams have no coach (§14)
   coachId       String?
   coach         Coach?    @relation("TeamCoach", fields: [coachId], references: [id])
+  /// The coach penciled in while a season is being planned. They see nothing until an
+  /// Admin confirms them, which sets coachId. A plain id, so removing a coach never
+  /// blocks on it.
+  plannedCoachId String?
+  /// A note for whoever is planning the season. Never shown to coaches or families.
+  planNote      String?
   /// The person who holds the roster, submits line-ups, confirms availability,
   /// answers reschedule requests. For a PURE team this is the coach; for an
   /// outside team, a captain/organizer (§14 "Team contact").

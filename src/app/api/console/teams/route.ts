@@ -30,8 +30,10 @@ import { notifyTeamAssignment } from "@/lib/domain/teamAssignmentNotify";
  *  the set a new/edited team must avoid, since every team in a division (e.g.
  *  Women's 3.0) needs a distinct color. */
 async function divisionColorsUsed(divisionCode: string, excludeTeamId?: string): Promise<string[]> {
+  // Colors are unique within a season: next season's teams keep theirs.
+  const mine = excludeTeamId ? await prisma.team.findUnique({ where: { id: excludeTeamId }, select: { seasonId: true } }) : null;
   const rows = await prisma.team.findMany({
-    where: { divisionCode, origin: { not: "ACP_SQUAD" }, ...(excludeTeamId ? { id: { not: excludeTeamId } } : {}) },
+    where: { divisionCode, origin: { not: "ACP_SQUAD" }, ...(mine ? { seasonId: mine.seasonId } : {}), ...(excludeTeamId ? { id: { not: excludeTeamId } } : {}) },
     select: { color: true },
   });
   return rows.map((r) => r.color).filter(Boolean) as string[];

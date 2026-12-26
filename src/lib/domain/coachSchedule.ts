@@ -50,14 +50,18 @@ export async function coachTeamConflicts(opts: {
   if (await coachAllowsConcurrent(coachId)) return [];
   const end = start + durationMin;
 
+  // Teams in a season that doesn't overlap this team's can't clash with it.
+  const season = excludeTeamId ? (await prisma.team.findUnique({ where: { id: excludeTeamId }, select: { season: { select: { startDate: true, endDate: true } } } }))?.season : null;
+  const during = season ? { season: { startDate: { lte: season.endDate }, endDate: { gte: season.startDate } } } : {};
+
   // All teams this coach is on (head or assistant) on the same day.
   const [headTeams, assistantSeats] = await Promise.all([
     prisma.team.findMany({
-      where: { coachId, dayOfWeek, startTime: { not: null }, ...(excludeTeamId ? { id: { not: excludeTeamId } } : {}) },
+      where: { coachId, dayOfWeek, startTime: { not: null }, ...during, ...(excludeTeamId ? { id: { not: excludeTeamId } } : {}) },
       select: { id: true, name: true, dayOfWeek: true, startTime: true },
     }),
     prisma.teamCoach.findMany({
-      where: { coachId, team: { dayOfWeek, startTime: { not: null }, ...(excludeTeamId ? { id: { not: excludeTeamId } } : {}) } },
+      where: { coachId, team: { dayOfWeek, startTime: { not: null }, ...during, ...(excludeTeamId ? { id: { not: excludeTeamId } } : {}) } },
       select: { team: { select: { id: true, name: true, dayOfWeek: true, startTime: true } } },
     }),
   ]);

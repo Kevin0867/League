@@ -138,11 +138,11 @@ export function credentialLabel(key: keyof AgreementCredentials): string {
   return CREDENTIAL_FIELDS.find((f) => f.key === key)?.label ?? key;
 }
 
-/** Gather a coach's live assignment for Appendix A: each team they head or
+/** Gather a coach's live assignment for Appendix A, for the live season: each team they head or
  *  assist, with role, practice day/time, and facility. */
 export async function coachAssignmentForAgreement(coachId: string): Promise<AgreementAssignment> {
   const teams = await prisma.team.findMany({
-    where: { OR: [{ coachId }, { assistantCoaches: { some: { coachId } } }] },
+    where: { season: { active: true }, origin: { not: "ACP_SQUAD" }, OR: [{ coachId }, { assistantCoaches: { some: { coachId } } }] },
     select: {
       name: true, dayOfWeek: true, startTime: true, coachId: true,
       market: true, divisionCode: true,
