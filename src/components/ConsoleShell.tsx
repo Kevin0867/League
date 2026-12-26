@@ -24,6 +24,7 @@ const SECTIONS: NavSection[] = [
     items: [
       { href: "/console/setup", label: "Season Setup", roles: ["COO", "DIRECTOR"] },
       { href: "/console/calendar", label: "Season Calendar", roles: ["COO", "DIRECTOR", "COACH"] },
+      { href: "/console/season-plan", label: "Season Plan", roles: ["COO", "DIRECTOR"] },
       { href: "/console/registrations", label: "Registrations", roles: ["COO", "DIRECTOR"] },
       { href: "/console/import", label: "Import", roles: ["COO", "DIRECTOR"] },
     ],
