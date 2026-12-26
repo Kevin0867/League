@@ -182,23 +182,26 @@ async function enrollPlayer(opts: {
     },
   });
 
-  const registration = await prisma.registration.create({
-    data: {
-      personId,
-      seasonId: opts.seasonId,
-      divisionId: matchDivisionId(opts.divisions, player.team, player.skill) ?? opts.preferredDivisionId ?? null,
-      skillLevel: player.skill || null,
-      programInterest: programLabel(player.team, player.skill) || opts.preferredDivisionName || null,
-      practiceTimePref: opts.practiceTimes.join(", ") || null,
-      // "schedule" holds the days that work (Mon, Wed…); practiceTimePref holds
-      // the time of day. Together they drive matching to an unlisted team.
-      schedule: opts.practiceDays.join(", ") || opts.practiceTimes.join(", ") || null,
-      partnerRequests: opts.comments || null,
-      mediaOptOut: opts.mediaOptOut,
-      status: opts.waitlisted ? "WAITLISTED" : "SUBMITTED",
-      targetTeamId: opts.targetTeamId ?? null,
-    },
-  });
+  // Someone who preregistered already has a registration this season: fill that one in
+  // instead of adding a second.
+  const prereg = await prisma.registration.findFirst({ where: { personId, seasonId: opts.seasonId, sourceStatus: "PREREGISTERED" }, select: { id: true, status: true } });
+  const details = {
+    divisionId: matchDivisionId(opts.divisions, player.team, player.skill) ?? opts.preferredDivisionId ?? null,
+    skillLevel: player.skill || null,
+    programInterest: programLabel(player.team, player.skill) || opts.preferredDivisionName || null,
+    practiceTimePref: opts.practiceTimes.join(", ") || null,
+    // "schedule" holds the days that work (Mon, Wed…); practiceTimePref holds
+    // the time of day. Together they drive matching to an unlisted team.
+    schedule: opts.practiceDays.join(", ") || opts.practiceTimes.join(", ") || null,
+    partnerRequests: opts.comments || null,
+    mediaOptOut: opts.mediaOptOut,
+    status: opts.waitlisted ? "WAITLISTED" : "SUBMITTED",
+    targetTeamId: opts.targetTeamId ?? null,
+  };
+  if (prereg) await prisma.locationPreference.deleteMany({ where: { registrationId: prereg.id } });
+  const registration = prereg
+    ? await prisma.registration.update({ where: { id: prereg.id }, data: { ...details, status: prereg.status === "ASSIGNED" ? "ASSIGNED" : details.status, sourceStatus: "REGISTERED", submittedAt: new Date() } })
+    : await prisma.registration.create({ data: { personId, seasonId: opts.seasonId, ...details } });
 
   // Top-rank the specific facility if one was chosen, then the market prefs —
   // skipping the facility's own market to avoid a duplicate.
@@ -439,8 +442,15 @@ export async function registerAction(
       return { error: "Add at least one player (first and last name)." };
 
     for (const kid of kids) {
+      // A child already on file with this parent (played before, or preregistered)
+      // keeps one record, and with it their history and returning discount.
+      const known = await prisma.person.findFirst({
+        where: { guardianId: primaryId, isMinor: true, firstName: { equals: kid.firstName, mode: "insensitive" }, lastName: { equals: kid.lastName, mode: "insensitive" } },
+        select: { id: true },
+      });
       const res = await enrollPlayer({
         player: kid,
+        existingPersonId: known?.id,
         seasonId,
         divisions,
         signatureName,
